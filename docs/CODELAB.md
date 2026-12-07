@@ -1,13 +1,13 @@
 ---
 title: Build a Microkernel-Isolated 350 kW EV Fast-Charger Safety Controller on QNX 8.0
-published: false
+published: true
 description: A hands-on codelab. Keep a DC fast-charger contactor safe while an untrusted AI advisor hangs, gets SIGKILLed, or is prompt-injected. QNX 8.0 on QEMU, real kernel mechanisms, measured numbers.
 tags: qnx, rtos, embedded, ev
 ---
 
 # Build a Microkernel-Isolated 350 kW EV Fast-Charger Safety Controller on QNX 8.0
 
-This codelab builds **VoltCage QNX**. It is an entry for the QNX Global Hackathon 2026 (Automotive and Mobility).
+This codelab builds **[VoltCage QNX](https://github.com/jam3h-dev/voltcage-qnx)**. It is an entry for the QNX Global Hackathon 2026 (Automotive and Mobility).
 
 The idea is simple. A 350 kW DC fast charger (an EVSE, per IEC 61851) wants a smart AI or OCPP advisor. The advisor picks a charging current. But the advisor is untrusted code. It can hang. It can crash. A prompt injection can make it ask for 480 A on an 88 degree C cable.
 
