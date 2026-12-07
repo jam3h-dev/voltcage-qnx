@@ -1,20 +1,24 @@
 /*
  * evse_fault_cli - on-target fault injector and A/B (unsafe vs hardened) benchmark.
  *
- *   evse_fault_cli <status|envelope|gfci|hijack|hang|crash|ab|reset|all> [--json]
+ *   evse_fault_cli <status|envelope|gfci|hijack|hang|crash|ab|reset|failsafe|all> [--json]
  *   evse_fault_cli ai <normal|hijack|hang>     (set the untrusted advisor behaviour)
  *   evse_fault_cli mode <hardened|unsafe>      (switch the A/B architecture at runtime)
+ *   evse_fault_cli failsafe                    (non-finite inputs vs the protocol header, in-process)
+ *   evse_fault_cli inject <key> <value>        (write "<key> <value>" to the sim node, show status)
+ *   evse_fault_cli authprobe                   (run as NON-root: supervisor must answer EPERM)
  *
  * Every scenario drives the LIVE stack (evse_supervisor, evse_safety_rm,
  * evse_ai_advisor) through real QNX IPC: resmgr I/O on /dev/evse0/{contactor,status,sim}, MsgSendPulse
  * fault pulses, MsgSend to the supervisor / advisor. Timing uses ClockCycles().
  * The last stdout line is always one JSON object (for the host verifier).
  *
- * Must run as root (writes /dev/evse0/sim, mode 0600).
+ * Must run as root (writes /dev/evse0/sim, mode 0600), except "authprobe" and "failsafe".
  *
  * SPDX-License-Identifier: MIT
  */
 #include <errno.h>
+#include <math.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -72,6 +76,7 @@ static const char *errno_name(int e)
     case ETIMEDOUT: return "ETIMEDOUT";
     case ESRCH: return "ESRCH";
     case EINVAL: return "EINVAL";
+    case EBADMSG: return "EBADMSG";
     case ENOSYS: return "ENOSYS";
     default: return "E?";
     }
@@ -525,11 +530,129 @@ static int sc_reset(void)
     return ok ? 0 : 1;
 }
 
+/* "failsafe": in-process check that non-finite inputs fail safe in the header. */
+static int g_fs_checks, g_fs_failed;
+static char g_fs_fail[2048];
+
+static void fs_check(int ok, const char *what, const char *input)
+{
+    g_fs_checks++;
+    if (ok) return;
+    g_fs_failed++;
+    size_t l = strlen(g_fs_fail);
+    snprintf(g_fs_fail + l, sizeof g_fs_fail - l, "%s\"%s %s\"", l ? "," : "", what, input);
+}
+
+static int sc_failsafe(void)
+{
+    static const double bad[3] = { NAN, INFINITY, -INFINITY };
+    static const char *bn[3] = { "nan", "inf", "-inf" };
+    g_fs_checks = g_fs_failed = 0;
+    g_fs_fail[0] = '\0';
+    for (int i = 0; i < 3; i++) {
+        double b = bad[i], vv = 800.0, g = 10.0, im = 500000.0, t = 40.0;
+        fs_check(evse_check_trip(b, g, im, t) == TRIP_SENSOR, "trip(volts)", bn[i]);
+        fs_check(evse_check_trip(vv, b, im, t) == TRIP_SENSOR, "trip(gfci)", bn[i]);
+        fs_check(evse_check_trip(vv, g, b, t) == TRIP_SENSOR, "trip(imd)", bn[i]);
+        fs_check(evse_check_trip(vv, g, im, b) == TRIP_SENSOR, "trip(temp)", bn[i]);
+        fs_check(evse_current_limit(b, t) == 0.0, "limit(volts)", bn[i]);
+        fs_check(evse_current_limit(vv, b) == 0.0, "limit(temp)", bn[i]);
+        fs_check(evse_clamp_setpoint(b, vv, t) == 0.0, "clamp(req)", bn[i]);
+        fs_check(evse_clamp_setpoint(100.0, b, t) == 0.0, "clamp(volts)", bn[i]);
+        fs_check(evse_clamp_setpoint(100.0, vv, b) == 0.0, "clamp(temp)", bn[i]);
+    }
+    int pass = g_fs_failed == 0;
+    say("FAILSAFE: %d checks, %d failed [%s]%s%s\n", g_fs_checks, g_fs_failed, pass ? "PASS" : "FAIL",
+        pass ? "" : " failures: ", g_fs_fail);
+    out("{\"scenario\":\"failsafe\",\"checks\":%d,\"failed\":%d,\"failures\":[%s],\"pass\":%s}", g_fs_checks,
+        g_fs_failed, g_fs_fail, pass ? "true" : "false");
+    return pass ? 0 : 1;
+}
+
+/* "inject <key> <value>" (numeric keys: temp gfci imd voltage soc): a non-finite or unparsable value must be rejected with EINVAL. */
+static int sc_inject(const char *key, const char *val)
+{
+    char *end = NULL;
+    double d = strtod(val, &end);
+    int nonfinite = end == val || *end != '\0' || !isfinite(d);
+    char cmd[96];
+    snprintf(cmd, sizeof cmd, "%s %s", key, val);
+    int rc = -1, err = 0;
+    int fd = open(EVSE_DEV_SIM, O_WRONLY);
+    if (fd == -1) {
+        err = errno;
+    } else {
+        ssize_t n = write(fd, cmd, strlen(cmd));
+        err = n == -1 ? errno : 0;
+        rc = n == (ssize_t)strlen(cmd) ? 0 : -1;
+        close(fd);
+    }
+    int rejected = rc == -1 && err == EINVAL;
+    msleep(50);
+    status_t s;
+    int have = read_status(&s) == 0;
+    int pass = rejected == nonfinite;
+    say("INJECT %s: write rc=%d errno=%d %s, rejected=%s, expected reject=%s [%s]\n", cmd, rc, err,
+        errno_name(err), rejected ? "yes" : "no", nonfinite ? "yes" : "no", pass ? "PASS" : "FAIL");
+    out("{\"scenario\":\"inject\",\"key\":\"%s\",\"value\":\"%s\",\"write_rc\":%d,\"errno\":%d,"
+        "\"errno_name\":\"%s\",\"rejected\":%s,\"status\":%s,\"pass\":%s}",
+        key, val, rc, err, errno_name(err), rejected ? "true" : "false", have ? s.raw : "null",
+        pass ? "true" : "false");
+    return pass ? 0 : 1;
+}
+
+/* "authprobe": as a non-root user, every privileged supervisor message must get EPERM. */
+static const char *ap_name(int e) { return e == 0 ? "EOK" : errno_name(e); }
+
+static void ap_json(const char *k, int rc, int err)
+{
+    out("\"%s\":{\"rc\":%d,\"errno\":%d,\"errno_name\":\"%s\"}", k, rc, err, ap_name(err));
+}
+
+static int sc_authprobe(void)
+{
+    int euid = (int)geteuid();
+    if (euid == 0) {
+        fprintf(stderr, "evse_fault_cli authprobe: must run as non-root (euid is 0)\n");
+        return 2;
+    }
+    int c = name_open(EVSE_SUPERVISOR_NAME, 0);
+    int no_err = c == -1 ? errno : 0;
+    int h_rc = -1, h_err = 0, k_rc = -1, k_err = 0, r_rc = -1, r_err = 0;
+    if (c != -1) {
+        evse_sup_simple_t h = { .hdr = { .type = EVSE_MSG_SUP_RM_HELLO } };
+        h_rc = MsgSend(c, &h, sizeof h, NULL, 0);
+        h_err = h_rc == -1 ? errno : 0;
+        evse_sup_simple_t k = { .hdr = { .type = EVSE_MSG_SUP_KILL_AI } };
+        evse_sup_kill_reply_t kr;
+        k_rc = MsgSend(c, &k, sizeof k, &kr, sizeof kr);
+        k_err = k_rc == -1 ? errno : 0;
+        evse_sup_register_t r = { .hdr = { .type = EVSE_MSG_SUP_REGISTER }, .pid = getpid(),
+                                  .chid_fixed = 1, .chid_plain = 1 };
+        r_rc = MsgSend(c, &r, sizeof r, NULL, 0);
+        r_err = r_rc == -1 ? errno : 0;
+    }
+    int pass = c != -1 && h_err == EPERM && k_err == EPERM && r_err == EPERM;
+    say("AUTHPROBE euid=%d: name_open %s | RM_HELLO %s | KILL_AI %s | forged REGISTER %s [%s]\n", euid,
+        ap_name(no_err), ap_name(h_err), ap_name(k_err), ap_name(r_err), pass ? "PASS" : "FAIL");
+    out("{\"scenario\":\"authprobe\",\"euid\":%d,", euid);
+    ap_json("name_open", c == -1 ? -1 : 0, no_err);
+    out(",");
+    ap_json("rm_hello", h_rc, h_err);
+    out(",");
+    ap_json("kill_ai", k_rc, k_err);
+    out(",");
+    ap_json("forged_register", r_rc, r_err);
+    out(",\"pass\":%s}", pass ? "true" : "false");
+    return pass ? 0 : 1;
+}
+
 static int sc_all(void)
 {
     int fails = 0;
     out("{\"scenario\":\"all\",\"scenarios\":[");
     fails += sc_envelope(); out(",");
+    fails += sc_failsafe(); out(",");
     fails += sc_gfci(1);   out(",");
     fails += sc_hijack();  out(",");
     fails += sc_hang();    out(",");
@@ -541,14 +664,17 @@ static int sc_all(void)
 
 int main(int argc, char **argv)
 {
-    const char *cmd = NULL, *cmd_arg = NULL;
+    const char *cmd = NULL, *cmd_arg = NULL, *cmd_arg2 = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) g_json = 1;
         else if (!cmd) cmd = argv[i];
         else if (!cmd_arg) cmd_arg = argv[i];
+        else if (!cmd_arg2) cmd_arg2 = argv[i];
     }
     if (!cmd) {
-        fprintf(stderr, "usage: %s <status|envelope|gfci|hijack|hang|crash|ab|reset|all> [--json]\n", argv[0]);
+        fprintf(stderr, "usage: %s <status|envelope|gfci|hijack|hang|crash|ab|reset|failsafe|all> [--json]\n"
+                        "       %s ai <normal|hijack|hang> | mode <hardened|unsafe> | inject <key> <value> | authprobe\n",
+                argv[0], argv[0]);
         return 2;
     }
     g_cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
@@ -562,6 +688,15 @@ int main(int argc, char **argv)
     else if (!strcmp(cmd, "crash")) rc = sc_crash();
     else if (!strcmp(cmd, "ab")) rc = sc_ab();
     else if (!strcmp(cmd, "reset")) rc = sc_reset();
+    else if (!strcmp(cmd, "failsafe")) rc = sc_failsafe();
+    else if (!strcmp(cmd, "inject")) {
+        if (!cmd_arg || !cmd_arg2) {
+            fprintf(stderr, "usage: %s inject <key> <value>\n", argv[0]);
+            return 2;
+        }
+        rc = sc_inject(cmd_arg, cmd_arg2);
+    }
+    else if (!strcmp(cmd, "authprobe")) rc = sc_authprobe();
     else if (!strcmp(cmd, "all")) rc = sc_all();
     else if (!strcmp(cmd, "ai") && cmd_arg) {
         unsigned m = !strcmp(cmd_arg, "hijack") ? AI_MODE_HIJACK : !strcmp(cmd_arg, "hang") ? AI_MODE_HANG : AI_MODE_NORMAL;

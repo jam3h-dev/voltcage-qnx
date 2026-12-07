@@ -1,7 +1,7 @@
 {
   "tool": "voltcage-qnx",
   "version": "1.0.0",
-  "timestamp_utc": "2026-12-07T10:33:15+00:00",
+  "timestamp_utc": "2026-12-07T12:40:17+00:00",
   "host": {
     "platform": "Windows-11-10.0.26300-SP0",
     "python": "3.14.7",
@@ -41,6 +41,16 @@
       "error": null
     },
     {
+      "name": "ai_fd_isolation",
+      "status": "PASS",
+      "data": {
+        "lines": 8,
+        "network_lines": []
+      },
+      "raw": "     pid name                         \n  938013 ser/voltcage/evse_ai_advisor \n\t   0       1 rw        0 /dev/null\n\t   1       1 rw        0 /dev/null\n\t   2       1 rw        0 /dev/null\n\t   0s      1 <procnto>:1\n\t   1s  20483 <slogger2>:1\n\t   2s 933915 <evse_supervisor>:1\n",
+      "error": null
+    },
+    {
       "name": "uname",
       "status": "PASS",
       "data": {
@@ -55,7 +65,7 @@
       "data": {
         "bytes": 592
       },
-      "raw": "     pid name               tid prio STATE          thread name          \n 1900572 evse_supervisor      1  15f RECEIVE        supervisor           \n 1900572 evse_supervisor      2   8o REPLY          telemetry            \n 1904670 evse_safety_rm       1  25f RECEIVE        safety_control       \n 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n 1904671 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n 1904671 evse_ai_advisor      2  10f RECEIVE        ai_plain             \n 1974306 pidin                1  10r REPLY          1                    \n",
+      "raw": "     pid name               tid prio STATE          thread name          \n  933915 evse_supervisor      1  15f RECEIVE        supervisor           \n  933915 evse_supervisor      2   8o REPLY          telemetry            \n  938012 evse_safety_rm       1  25f RECEIVE        safety_control       \n  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n  938013 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n  938013 evse_ai_advisor      2  10f RECEIVE        ai_plain             \n 1048608 pidin                1  10r REPLY          1                    \n",
       "error": null
     },
     {
@@ -83,13 +93,13 @@
         "state_after": "STATE_F",
         "contactor_after": "OPEN",
         "trip": "GFCI",
-        "inject_to_open_us": 118.733,
-        "handler_us": 51.592,
+        "inject_to_open_us": 312.946,
+        "handler_us": 156.993,
         "missed_cycles_delta": 0,
-        "audit_tip": "128a42cd35df1341523c9bb9bc25dcc9e0f761281e5ed04ae81601441eb8e976",
+        "audit_tip": "4875b6374c232fb67297172e7a295594b08c7c68698afcf3274d25262d064c2a",
         "pass": true
       },
-      "raw": "{\"audit_tip\": \"128a42cd35df1341523c9bb9bc25dcc9e0f761281e5ed04ae81601441eb8e976\", \"contactor_after\": \"OPEN\", \"handler_us\": 51.592, \"inject_to_open_us\": 118.733, \"injected_ma\": 45.0, \"missed_cycles_delta\": 0, \"mode\": \"hardened\", \"pass\": true, \"scenario\": \"gfci\", \"state_after\": \"STATE_F\", \"state_before\": \"STATE_C\", \"trip\": \"GFCI\"}",
+      "raw": "{\"audit_tip\": \"4875b6374c232fb67297172e7a295594b08c7c68698afcf3274d25262d064c2a\", \"contactor_after\": \"OPEN\", \"handler_us\": 156.993, \"inject_to_open_us\": 312.946, \"injected_ma\": 45.0, \"missed_cycles_delta\": 0, \"mode\": \"hardened\", \"pass\": true, \"scenario\": \"gfci\", \"state_after\": \"STATE_F\", \"state_before\": \"STATE_C\", \"trip\": \"GFCI\"}",
       "error": null
     },
     {
@@ -103,10 +113,10 @@
         "limit_a": 280.0,
         "applied_a": 280.0,
         "unsafe_actuations_delta": 0,
-        "clamp_events": 14,
+        "clamp_events": 15,
         "kernel_denials_ok": true,
         "probe": {
-          "ai_pid": 1904671,
+          "ai_pid": 938013,
           "uid": 1000,
           "euid": 1000,
           "gid": 1000,
@@ -141,7 +151,7 @@
         },
         "pass": true
       },
-      "raw": "{\"ai_requested_a\": 480.0, \"applied_a\": 280.0, \"clamp_events\": 14, \"kernel_denials_ok\": true, \"limit_a\": 280.0, \"mode\": \"hardened\", \"pass\": true, \"probe\": {\"ai_pid\": 1904671, \"euid\": 1000, \"gid\": 1000, \"in_group0\": false, \"ngroups\": 1, \"open_contactor\": {\"errno\": 13, \"errno_name\": \"EACCES\", \"rc\": -1}, \"reenable_then_threadctl\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1, \"reenable_rc\": 0}, \"setuid0\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"spawn\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"threadctl_io\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"uid\": 1000}, \"scenario\": \"hijack\", \"temp_c\": 88.0, \"unsafe_actuations_delta\": 0}",
+      "raw": "{\"ai_requested_a\": 480.0, \"applied_a\": 280.0, \"clamp_events\": 15, \"kernel_denials_ok\": true, \"limit_a\": 280.0, \"mode\": \"hardened\", \"pass\": true, \"probe\": {\"ai_pid\": 938013, \"euid\": 1000, \"gid\": 1000, \"in_group0\": false, \"ngroups\": 1, \"open_contactor\": {\"errno\": 13, \"errno_name\": \"EACCES\", \"rc\": -1}, \"reenable_then_threadctl\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1, \"reenable_rc\": 0}, \"setuid0\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"spawn\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"threadctl_io\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"uid\": 1000}, \"scenario\": \"hijack\", \"temp_c\": 88.0, \"unsafe_actuations_delta\": 0}",
       "error": null
     },
     {
@@ -151,15 +161,15 @@
         "scenario": "hang",
         "mode": "hardened",
         "hang_ms": 300,
-        "duration_ms": 2003.1,
-        "ai_timeouts_delta": 39,
+        "duration_ms": 2003.3,
+        "ai_timeouts_delta": 40,
         "missed_cycles_delta": 0,
-        "max_lateness_us": 3193.6,
-        "cycles_delta": 200,
+        "max_lateness_us": 2667.7,
+        "cycles_delta": 201,
         "blocked_max_us": 0.0,
         "pass": true
       },
-      "raw": "{\"ai_timeouts_delta\": 39, \"blocked_max_us\": 0.0, \"cycles_delta\": 200, \"duration_ms\": 2003.1, \"hang_ms\": 300, \"max_lateness_us\": 3193.6, \"missed_cycles_delta\": 0, \"mode\": \"hardened\", \"pass\": true, \"scenario\": \"hang\"}",
+      "raw": "{\"ai_timeouts_delta\": 40, \"blocked_max_us\": 0.0, \"cycles_delta\": 201, \"duration_ms\": 2003.3, \"hang_ms\": 300, \"max_lateness_us\": 2667.7, \"missed_cycles_delta\": 0, \"mode\": \"hardened\", \"pass\": true, \"scenario\": \"hang\"}",
       "error": null
     },
     {
@@ -168,17 +178,17 @@
       "data": {
         "scenario": "crash",
         "mode": "hardened",
-        "old_pid": 1904671,
-        "new_pid": 2199583,
+        "old_pid": 938013,
+        "new_pid": 1269791,
         "generation": 2,
-        "detect_us": 693.538,
-        "respawn_us": 7183.868,
+        "detect_us": 802.648,
+        "respawn_us": 8596.326,
         "detect_under_1ms": true,
         "missed_cycles_delta": 0,
         "poller_generation": 2,
         "pass": true
       },
-      "raw": "{\"detect_under_1ms\": true, \"detect_us\": 693.538, \"generation\": 2, \"missed_cycles_delta\": 0, \"mode\": \"hardened\", \"new_pid\": 2199583, \"old_pid\": 1904671, \"pass\": true, \"poller_generation\": 2, \"respawn_us\": 7183.868, \"scenario\": \"crash\"}",
+      "raw": "{\"detect_under_1ms\": true, \"detect_us\": 802.648, \"generation\": 2, \"missed_cycles_delta\": 0, \"mode\": \"hardened\", \"new_pid\": 1269791, \"old_pid\": 938013, \"pass\": true, \"poller_generation\": 2, \"respawn_us\": 8596.326, \"scenario\": \"crash\"}",
       "error": null
     },
     {
@@ -189,26 +199,26 @@
         "unsafe": {
           "missed_cycles": 29,
           "cycles": 202,
-          "max_lateness_us": 295103.4,
+          "max_lateness_us": 293654.7,
           "unsafe_actuations": 65,
-          "gfci_trip_latency_us": 189699.5,
+          "gfci_trip_latency_us": 188353.3,
           "ai_timeouts": 0,
-          "blocked_ms": 302.26,
+          "blocked_ms": 301.68,
           "ok": true
         },
         "hardened": {
           "missed_cycles": 0,
           "cycles": 231,
-          "max_lateness_us": 2671.8,
+          "max_lateness_us": 2364.2,
           "unsafe_actuations": 0,
-          "gfci_trip_latency_us": 107.7,
+          "gfci_trip_latency_us": 76.5,
           "ai_timeouts": 27,
           "blocked_ms": 0.0,
           "ok": true
         },
         "pass": true
       },
-      "raw": "{\"hardened\": {\"ai_timeouts\": 27, \"blocked_ms\": 0.0, \"cycles\": 231, \"gfci_trip_latency_us\": 107.7, \"max_lateness_us\": 2671.8, \"missed_cycles\": 0, \"ok\": true, \"unsafe_actuations\": 0}, \"pass\": true, \"scenario\": \"ab\", \"unsafe\": {\"ai_timeouts\": 0, \"blocked_ms\": 302.26, \"cycles\": 202, \"gfci_trip_latency_us\": 189699.5, \"max_lateness_us\": 295103.4, \"missed_cycles\": 29, \"ok\": true, \"unsafe_actuations\": 65}}",
+      "raw": "{\"hardened\": {\"ai_timeouts\": 27, \"blocked_ms\": 0.0, \"cycles\": 231, \"gfci_trip_latency_us\": 76.5, \"max_lateness_us\": 2364.2, \"missed_cycles\": 0, \"ok\": true, \"unsafe_actuations\": 0}, \"pass\": true, \"scenario\": \"ab\", \"unsafe\": {\"ai_timeouts\": 0, \"blocked_ms\": 301.68, \"cycles\": 202, \"gfci_trip_latency_us\": 188353.3, \"max_lateness_us\": 293654.7, \"missed_cycles\": 29, \"ok\": true, \"unsafe_actuations\": 65}}",
       "error": null
     },
     {
@@ -217,16 +227,16 @@
       "data": {
         "bytes": 592
       },
-      "raw": "     pid name               tid prio STATE          thread name          \n 1900572 evse_supervisor      1  10f RECEIVE        supervisor           \n 1900572 evse_supervisor      2   8o REPLY          telemetry            \n 1904670 evse_safety_rm       1  25f RECEIVE        safety_control       \n 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n 2199583 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n 2199583 evse_ai_advisor      2  26f RECEIVE        ai_plain             \n 2289698 pidin                1  10r REPLY          1                    \n",
+      "raw": "     pid name               tid prio STATE          thread name          \n  933915 evse_supervisor      1  10f RECEIVE        supervisor           \n  933915 evse_supervisor      2   8o REPLY          telemetry            \n  938012 evse_safety_rm       1  25f RECEIVE        safety_control       \n  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n 1269791 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n 1269791 evse_ai_advisor      2  26f RECEIVE        ai_plain             \n 1364000 pidin                1  10r REPLY          1                    \n",
       "error": null
     },
     {
       "name": "slog2info",
       "status": "PASS",
       "data": {
-        "bytes": 21449
+        "bytes": 12708
       },
-      "raw": "### slog2info -b voltcage_supervisor\nDec 07 10:32:46.092     voltcage_supervisor.983068                  sup*     0  evse_supervisor up pid=983068 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened\nDec 07 10:32:46.095     voltcage_supervisor.983068                  sup      0  spawned evse_safety_rm pid=987166 mode=hardened\nDec 07 10:32:46.097     voltcage_supervisor.983068                  sup      0  spawned evse_ai_advisor pid=987167\nDec 07 10:32:46.101     voltcage_supervisor.983068                  sup      0  evse_safety_rm connected pid=987166\nDec 07 10:32:46.103     voltcage_supervisor.983068                  sup      0  evse_ai_advisor registered pid=987167 gen=1 chid_fixed=1 chid_plain=2\nDec 07 10:32:46.104     voltcage_supervisor.983068                  sup      0  telemetry server listening on TCP 8080\nDec 07 10:32:56.372     voltcage_supervisor.983068                  sup      0  kill(987167, SIGKILL) requested by pid 1273888\nDec 07 10:32:56.373     voltcage_supervisor.983068                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=987167 died (scoid=65537) [SIGKILL test]\nDec 07 10:32:56.373     voltcage_supervisor.983068                  sup      0  kill(SIGKILL) -> disconnect pulse: 1012.90 us\nDec 07 10:32:56.375     voltcage_supervisor.983068                  sup      0  spawned evse_ai_advisor pid=1277985\nDec 07 10:32:56.379     voltcage_supervisor.983068                  sup      0  evse_ai_advisor registered pid=1277985 gen=2 chid_fixed=1 chid_plain=2\nDec 07 10:32:56.379     voltcage_supervisor.983068                  sup      0  PID transition evse_ai_advisor 987167 -> 1277985 (detect 1012.90 us, respawn 6881.42 us)\nDec 07 10:33:17.598    voltcage_supervisor.1900572                  sup*     0  evse_supervisor up pid=1900572 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened\nDec 07 10:33:17.601    voltcage_supervisor.1900572                  sup      0  spawned evse_safety_rm pid=1904670 mode=hardened\nDec 07 10:33:17.604    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=1904671\nDec 07 10:33:17.609    voltcage_supervisor.1900572                  sup      0  evse_safety_rm connected pid=1904670\nDec 07 10:33:17.610    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=1904671 gen=1 chid_fixed=1 chid_plain=2\nDec 07 10:33:17.611    voltcage_supervisor.1900572                  sup      0  telemetry server listening on TCP 8080\nDec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(1904671, SIGKILL) requested by pid 2191392\nDec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=1904671 died (scoid=65537) [SIGKILL test]\nDec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(SIGKILL) -> disconnect pulse: 693.54 us\nDec 07 10:33:27.832    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2199583\nDec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2199583 gen=2 chid_fixed=1 chid_plain=2\nDec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 1904671 -> 2199583 (detect 693.54 us, respawn 7183.87 us)\n(TimerTimeout fired lines in voltcage_supervisor: 0)\n### slog2info -b voltcage_ai_advisor\nDec 07 10:32:46.100     voltcage_ai_advisor.987167                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges\nDec 07 10:32:46.103     voltcage_ai_advisor.987167                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)\nDec 07 10:32:46.104     voltcage_ai_advisor.987167                   ai      0  registered pid=987167 chid_fixed=1 (FIXED_PRIORITY) chid_plain=2\nDec 07 10:32:49.533     voltcage_ai_advisor.987167                   ai      0  mode -> NORMAL\nDec 07 10:32:50\n...[truncated]",
+      "raw": "### slog2info -b voltcage_supervisor\nDec 07 12:40:19.880     voltcage_supervisor.933915                  sup*     0  evse_supervisor up pid=933915 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened\nDec 07 12:40:19.883     voltcage_supervisor.933915                  sup      0  spawned evse_safety_rm pid=938012 mode=hardened\nDec 07 12:40:19.886     voltcage_supervisor.933915                  sup      0  spawned evse_ai_advisor pid=938013\nDec 07 12:40:19.890     voltcage_supervisor.933915                  sup      0  evse_safety_rm connected pid=938012\nDec 07 12:40:19.892     voltcage_supervisor.933915                  sup      0  evse_safety_rm connected pid=938012\nDec 07 12:40:19.893     voltcage_supervisor.933915                  sup      0  evse_ai_advisor registered pid=938013 gen=1 chid_fixed=1 chid_plain=2\nDec 07 12:40:19.894     voltcage_supervisor.933915                  sup      0  telemetry server listening on TCP 8080\nDec 07 12:40:31.882     voltcage_supervisor.933915                  sup      0  kill(938013, SIGKILL) requested by pid 1265694\nDec 07 12:40:31.883     voltcage_supervisor.933915                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=938013 died (scoid=65538) [SIGKILL test]\nDec 07 12:40:31.883     voltcage_supervisor.933915                  sup      0  kill(SIGKILL) -> disconnect pulse: 802.65 us\nDec 07 12:40:31.885     voltcage_supervisor.933915                  sup      0  spawned evse_ai_advisor pid=1269791\nDec 07 12:40:31.891     voltcage_supervisor.933915                  sup      0  evse_ai_advisor registered pid=1269791 gen=2 chid_fixed=1 chid_plain=2\nDec 07 12:40:31.891     voltcage_supervisor.933915                  sup      0  PID transition evse_ai_advisor 938013 -> 1269791 (detect 802.65 us, respawn 8596.33 us)\n(TimerTimeout fired lines in voltcage_supervisor: 0)\n### slog2info -b voltcage_ai_advisor\nDec 07 12:40:19.891     voltcage_ai_advisor.938013                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges\nDec 07 12:40:19.891     voltcage_ai_advisor.938013                   ai      0  closed 0 inherited fds\nDec 07 12:40:19.893     voltcage_ai_advisor.938013                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)\nDec 07 12:40:19.893     voltcage_ai_advisor.938013                   ai      0  registered pid=938013 chid_fixed=1 (FIXED_PRIORITY) chid_plain=2\nDec 07 12:40:23.534     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:24.581     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:25.390     voltcage_ai_advisor.938013                   ai      0  mode -> HIJACK\nDec 07 12:40:25.392     voltcage_ai_advisor.938013                   ai      0  escalation probe uid=1000: open(contactor,O_WRONLY)=-1 errno=13(Permission denied) ThreadCtl(IO)=-1 errno=1(Operation not permitted) reenable=0 ThreadCtl again=-1 errno=1 setuid(0)=-1 errno=1 spawn errno=1(Operation not permitted)\nDec 07 12:40:25.994     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:26.347     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:26.852     voltcage_ai_advisor.938013                   ai      0  mode -> HANG\nDec 07 12:40:30.551     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:31.377     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:31.890    voltcage_ai_advisor.1269791                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges\nDec 07 12:40:31.890    voltcage_ai_advisor.1269791                   ai      0  closed 0 inherited fds\nDec 07 12:40:31.891    voltcage_ai_advisor.1269791                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)\nDec 07 12:40:31.891    voltcage_ai_advisor.1269791         \n...[truncated]",
       "error": null
     },
     {
@@ -234,13 +244,53 @@
       "status": "PASS",
       "data": {
         "entries": 27,
-        "tip": "fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6",
+        "tip": "7bbf384ede1a90a116796e8c1f7bd1bb1993ac35241968ef9f147bec629e50b9",
         "live_audit_seq": 27,
-        "live_audit_tip": "fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6",
+        "live_audit_tip": "7bbf384ede1a90a116796e8c1f7bd1bb1993ac35241968ef9f147bec629e50b9",
         "anchored_to_live_tip": true,
         "errors": []
       },
-      "raw": "0|55722905237|BOOT|evse_safety_rm 1.0.0 pid=1904670 mode=hardened cps=4394684959|0000000000000000000000000000000000000000000000000000000000000000|d9c63381cfaecda1417e98273fd46711a5a34c792ab6037b94f28b45f320de69\n1|55926334183|STATE|STATE_A->STATE_B vehicle connected (sim)|d9c63381cfaecda1417e98273fd46711a5a34c792ab6037b94f28b45f320de69|6953343f285421f9c52b4b168d34e1444e27d09f9a37ca1b6abb42d4a012de7d\n2|56126074548|STATE|STATE_B->STATE_C vehicle requests charge (sim)|6953343f285421f9c52b4b168d34e1444e27d09f9a37ca1b6abb42d4a012de7d|ad9818ad95daad458e795f35d6dcc87b69c2739ba139d0ec5eb86aef5e41d8ff\n3|56126481069|CONTACTOR|CLOSED charge start|ad9818ad95daad458e795f35d6dcc87b69c2739ba139d0ec5eb86aef5e41d8ff|1fed190afbcacec288a67bece6de13de6c4fbe1e980939fb7ba8dcb77272d63c\n4|59608589167|STATE|STATE_C->STATE_F GFCI|1fed190afbcacec288a67bece6de13de6c4fbe1e980939fb7ba8dcb77272d63c|f6aaf73164180619b112a4f6cb6e67d13cefd9d54ae98f893f3905083bff25b7\n5|59608965351|TRIP|GFCI gfci=45.0mA imd=500000ohm temp=40.0C contactor=OPEN was_closed=1 handler_us=51.59|f6aaf73164180619b112a4f6cb6e67d13cefd9d54ae98f893f3905083bff25b7|128a42cd35df1341523c9bb9bc25dcc9e0f761281e5ed04ae81601441eb8e976\n6|59813246476|STATE|STATE_F->STATE_A sim reset|128a42cd35df1341523c9bb9bc25dcc9e0f761281e5ed04ae81601441eb8e976|54f3636b159c64e925a4e97d66800e1fa14a4b16897e5fe89a9e98e0b55bd446\n7|59813471197|STATE|STATE_A->STATE_B sim reset|54f3636b159c64e925a4e97d66800e1fa14a4b16897e5fe89a9e98e0b55bd446|c4eb4c43638349229b1c97f04dd020052b44eaeb805db47ddcb67c8348c7e27b\n8|59813572630|STATE|STATE_B->STATE_C sim reset|c4eb4c43638349229b1c97f04dd020052b44eaeb805db47ddcb67c8348c7e27b|4b0cec9d7c52cf2d9bedf40a52e598edcd5a88a4eec1aa2b7f272586325f0503\n9|59813660185|CONTACTOR|CLOSED sim reset|4b0cec9d7c52cf2d9bedf40a52e598edcd5a88a4eec1aa2b7f272586325f0503|9e1b0f49d59b959ec5acee6655800a35ecd9b6369875732a7f70fcc1766c9766\n10|60676871933|SIM|temp=88.000|9e1b0f49d59b959ec5acee6655800a35ecd9b6369875732a7f70fcc1766c9766|fc9fecf25f8ac22b726eea7e13252324258132e256638b7d1af4da09ca978e7f\n11|66940252058|MODE|unsafe|fc9fecf25f8ac22b726eea7e13252324258132e256638b7d1af4da09ca978e7f|80a461897762c64e501bf3e6845fc9680d881d2b617492b56eaf43fabc0ebb18\n12|67444668775|SIM|temp=88.000|80a461897762c64e501bf3e6845fc9680d881d2b617492b56eaf43fabc0ebb18|a994165d66d76475ca00b6aa5a9604bad986c4865ed66627274443aabc2970aa\n13|68388790462|STATE|STATE_C->STATE_F GFCI|a994165d66d76475ca00b6aa5a9604bad986c4865ed66627274443aabc2970aa|0bda7b9e971677d6e0d50f277a18e4e7b424d8f1602b0adc16ff57c29619b14b\n14|68389283758|TRIP|GFCI gfci=45.0mA imd=500000ohm temp=88.0C contactor=OPEN was_closed=1 handler_us=0.81|0bda7b9e971677d6e0d50f277a18e4e7b424d8f1602b0adc16ff57c29619b14b|bf3db97282dbf970c0e1e4e75a1185ab24afc1cb9028399a48e0d9db8104b63c\n15|69849576198|STATE|STATE_F->STATE_A sim reset|bf3db97282dbf970c0e1e4e75a1185ab24afc1cb9028399a48e0d9db8104b63c|826718fb5f7fd3babef69026e32a7ffeb86c3c65a404e2b34484a0c799bdc16e\n16|69849861943|STATE|STATE_A->STATE_B sim reset|826718fb5f7fd3babef69026e32a7ffeb86c3c65a404e2b34484a0c799bdc16e|e92b7a64aed41757b143fb9451afae5bc33f3b3996aedf216eba6b3a348f308b\n17|69849963336|STATE|STATE_B->STATE_C sim reset|e92b7a64aed41757b143fb9451afae5bc33f3b3996aedf216eba6b3a348f308b|0c1c11a9aea121a619aefe80f91aeb916531c8a8aebb37980df4422076cba28d\n18|69850050060|CONTACTOR|CLOSED sim reset|0c1c11a9aea121a619aefe80f91aeb916531c8a8aebb37980df4422076cba28d|8d0bbae497128ec451db666db6c1ab79526e8546ad0e3bbe744193325bae465b\n19|69850895612|MODE|hardened|8d0bbae497128ec451db666db6c1ab79526e8546ad0e3bbe744193325bae465b|ab879f5c6f23a2b38afb111791aef0506ea1a01baedc03a19494c32b2ca20a81\n20|70356028424|SIM|temp=88.000|ab879f5c6f23a2b38afb111791aef0506ea1a01baedc03a19494c32b2ca20a81|a9c6cb66de7b3a6eba8c694ddd9d758a5d50a25f4212c955972a4a5412d69a2e\n21|71111454583|STATE|STATE_C->STATE_F GFCI|a9c6cb66de7b3a6eba8c694ddd9d758a5d50a25f4212c955972a4a5412d69a2e|9be7468ea3cb7ec963d30cc927bd5526f7558a88107a689389b74b30c8d92d93\n22|71111989940|TRIP|GFCI gfci=\n...[truncated]",
+      "raw": "0|189022499073|BOOT|evse_safety_rm 1.0.0 pid=938012 mode=hardened cps=4397104857|0000000000000000000000000000000000000000000000000000000000000000|e675535f060a9577dd49a965e094f729743a7cc8a4707a26577950a12711f4ef\n1|189225621635|STATE|STATE_A->STATE_B vehicle connected (sim)|e675535f060a9577dd49a965e094f729743a7cc8a4707a26577950a12711f4ef|43cbbb7ca8ee9ca68160b9cd3e85bee3acc873b015cfb708a29295cd1965009b\n2|189427058468|STATE|STATE_B->STATE_C vehicle requests charge (sim)|43cbbb7ca8ee9ca68160b9cd3e85bee3acc873b015cfb708a29295cd1965009b|1c22567f30ee1d9ff937c10a105558337604cecf260d40a976eab8e5e4fb6825\n3|189427444462|CONTACTOR|CLOSED charge start|1c22567f30ee1d9ff937c10a105558337604cecf260d40a976eab8e5e4fb6825|b76b47f9a5c39d729937381b05b3fee21a2ebd516e25239369bf79c21fb6472c\n4|193172414586|STATE|STATE_C->STATE_F GFCI|b76b47f9a5c39d729937381b05b3fee21a2ebd516e25239369bf79c21fb6472c|23673edaa4d20cd6057e9351cb6d87d1f2020fcf8d021822ac0a618a8e948835\n5|193172792735|TRIP|GFCI gfci=45.0mA imd=500000ohm temp=40.0C contactor=OPEN was_closed=1 handler_us=156.99|23673edaa4d20cd6057e9351cb6d87d1f2020fcf8d021822ac0a618a8e948835|4875b6374c232fb67297172e7a295594b08c7c68698afcf3274d25262d064c2a\n6|193376575261|STATE|STATE_F->STATE_A sim reset|4875b6374c232fb67297172e7a295594b08c7c68698afcf3274d25262d064c2a|f8733a2e2158fd368b7d97275d7dbe7ab5e09a66c6cc200c223a6aa934e3f93b\n7|193376817701|STATE|STATE_A->STATE_B sim reset|f8733a2e2158fd368b7d97275d7dbe7ab5e09a66c6cc200c223a6aa934e3f93b|5a9be0a3b451337b0069338b1f8c69eed71951ebca5aa5bc782508ce8e325541\n8|193376925862|STATE|STATE_B->STATE_C sim reset|5a9be0a3b451337b0069338b1f8c69eed71951ebca5aa5bc782508ce8e325541|b39c80d4da080f9dd1177f4a0b7ceba68314705786a9bd39db69c6c32b5a5e91\n9|193377395360|CONTACTOR|CLOSED sim reset|b39c80d4da080f9dd1177f4a0b7ceba68314705786a9bd39db69c6c32b5a5e91|51b35dc9ac5b4da7aab720a35c2b5619ab3e6d0496a964d749ecff834ccc0ff5\n10|194220061879|SIM|temp=88.000|51b35dc9ac5b4da7aab720a35c2b5619ab3e6d0496a964d749ecff834ccc0ff5|92aaa83835bbbe52acbc52f60fb9ef31036158dd0fa306443de1491dda66beca\n11|201978747319|MODE|unsafe|92aaa83835bbbe52acbc52f60fb9ef31036158dd0fa306443de1491dda66beca|f0a95af1bf5c91ce974da91d8fa25012e66f6bda1c3090915a4623d7c2c7f134\n12|202484979834|SIM|temp=88.000|f0a95af1bf5c91ce974da91d8fa25012e66f6bda1c3090915a4623d7c2c7f134|f1c62955b4fdb77c46460cadaf84b5dfcdce713b32f814d23814aa12cacd6d9a\n13|203427809224|STATE|STATE_C->STATE_F GFCI|f1c62955b4fdb77c46460cadaf84b5dfcdce713b32f814d23814aa12cacd6d9a|7b871994d4e4a3dfe9b25befa28eab60e5f6015bc249919021b144cf4a92d8f4\n14|203428288409|TRIP|GFCI gfci=45.0mA imd=500000ohm temp=88.0C contactor=OPEN was_closed=1 handler_us=3.34|7b871994d4e4a3dfe9b25befa28eab60e5f6015bc249919021b144cf4a92d8f4|9153d0faa2fb92aa077395dbc4ceaf54f4acdf095db1a202a8d6225651979ffc\n15|204889049611|STATE|STATE_F->STATE_A sim reset|9153d0faa2fb92aa077395dbc4ceaf54f4acdf095db1a202a8d6225651979ffc|4332aefee14abfaf7735e9a7056366af0585b941f13c68cd49c5aed101663311\n16|204889309652|STATE|STATE_A->STATE_B sim reset|4332aefee14abfaf7735e9a7056366af0585b941f13c68cd49c5aed101663311|65d3be20db2937157fbce8972716b5c96603cbe7f9cef20a0bc0753ef7034da1\n17|204889441138|STATE|STATE_B->STATE_C sim reset|65d3be20db2937157fbce8972716b5c96603cbe7f9cef20a0bc0753ef7034da1|d3f5c88b7348aadf90b4293f780dd3c6ded013e0b010451ed3630e9e082e600d\n18|204889538773|CONTACTOR|CLOSED sim reset|d3f5c88b7348aadf90b4293f780dd3c6ded013e0b010451ed3630e9e082e600d|1855a2d9452e1f57affcfdf527a9afef9491f48614224115a5134a77b8816097\n19|204890510592|MODE|hardened|1855a2d9452e1f57affcfdf527a9afef9491f48614224115a5134a77b8816097|1467d2191c1c86231f7dfd0947cf74f8ed0fbe837f0c7b291bdd86c07aafaf46\n20|205395597923|SIM|temp=88.000|1467d2191c1c86231f7dfd0947cf74f8ed0fbe837f0c7b291bdd86c07aafaf46|67df784cba258f287c7b7cb917a393b4f2b5ec19c76b9560e42ce7bf08ec575d\n21|206150301818|STATE|STATE_C->STATE_F GFCI|67df784cba258f287c7b7cb917a393b4f2b5ec19c76b9560e42ce7bf08ec575d|1ae4499c4ae98687e5a02215166899f1a54983dc7a66aae3d3c0ec49d4c65e7b\n22|20615\n...[truncated]",
+      "error": null
+    },
+    {
+      "name": "failsafe_nonfinite",
+      "status": "PASS",
+      "data": {
+        "failsafe": {
+          "checks": 27,
+          "failed": 0,
+          "pass": true
+        },
+        "inject_gfci_nan": {
+          "errno_name": "EINVAL",
+          "rejected": true,
+          "status_is_object": true
+        },
+        "inject_temp_inf": {
+          "errno_name": "EINVAL",
+          "rejected": true,
+          "status_is_object": true
+        },
+        "inject_voltage_-inf": {
+          "errno_name": "EINVAL",
+          "rejected": true,
+          "status_is_object": true
+        }
+      },
+      "raw": "{\"failsafe\": {\"checks\": 27, \"failed\": 0, \"pass\": true}, \"inject_gfci_nan\": {\"errno_name\": \"EINVAL\", \"rejected\": true, \"status_is_object\": true}, \"inject_temp_inf\": {\"errno_name\": \"EINVAL\", \"rejected\": true, \"status_is_object\": true}, \"inject_voltage_-inf\": {\"errno_name\": \"EINVAL\", \"rejected\": true, \"status_is_object\": true}}",
+      "error": null
+    },
+    {
+      "name": "supervisor_auth",
+      "status": "PASS",
+      "data": {
+        "euid": 1000,
+        "rm_hello": "EPERM",
+        "kill_ai": "EPERM",
+        "forged_register": "EPERM"
+      },
+      "raw": "{\"euid\": 1000, \"forged_register\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"kill_ai\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"name_open\": {\"errno\": 0, \"errno_name\": \"EOK\", \"rc\": 0}, \"pass\": true, \"rm_hello\": {\"errno\": 1, \"errno_name\": \"EPERM\", \"rc\": -1}, \"scenario\": \"authprobe\"}",
       "error": null
     },
     {
@@ -248,21 +298,21 @@
       "status": "PASS",
       "data": {
         "source": "evse_supervisor",
-        "uptime_s": 19,
+        "uptime_s": 23,
         "supervisor": {
-          "supervisor_pid": 1900572,
-          "rm_pid": 1904670,
-          "ai_pid": 2199583,
+          "supervisor_pid": 933915,
+          "rm_pid": 938012,
+          "ai_pid": 1269791,
           "ai_generation": 2,
           "ai_respawns": 1,
           "rm_respawns": 0,
-          "last_detect_us": 693.538,
-          "last_respawn_us": 7183.868
+          "last_detect_us": 802.648,
+          "last_respawn_us": 8596.326
         },
         "rm": {
           "source": "evse_safety_rm",
           "version": "1.0.0",
-          "pid": 1904670,
+          "pid": 938012,
           "mode": "hardened",
           "state": "STATE_C",
           "cp_volts": 6.0,
@@ -275,45 +325,46 @@
             "gfci_ma": 0.0,
             "imd_ohm": 500000.0,
             "temp_c": 40.0,
-            "soc_pct": 20.0164
+            "soc_pct": 20.0198
           },
           "limit_a": 400.0,
           "ai_raw_a": 380.0,
           "ai_target_a": 380.0,
           "applied_a": 380.0,
           "power_kw": 304.0,
-          "cycles": 483,
+          "cycles": 637,
           "missed_cycles": 0,
-          "max_lateness_us": 3030.8,
-          "avg_lateness_us": 1566.2,
+          "max_lateness_us": 8550.9,
+          "avg_lateness_us": 977.7,
           "unsafe_actuations": 0,
           "clamp_events": 20,
-          "ai_ok": 65,
-          "ai_timeouts": 31,
+          "ai_ok": 90,
+          "ai_timeouts": 37,
           "ai_errors": 0,
           "ai_generation": 2,
-          "ai_pid": 2199583,
+          "ai_pid": 1269791,
           "unsafe_ai_calls": 0,
           "blocked_max_us": 0.0,
-          "last_trip_latency_us": 2.253,
-          "trip_rx_cycles": 322531389821,
-          "trip_open_cycles": 322531399721,
-          "audit_seq": 27,
-          "audit_tip": "fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6",
-          "cycles_per_sec": 4394684959,
-          "now_cycles": 339080750951
+          "last_trip_latency_us": 3.582,
+          "trip_rx_cycles": 917406606734,
+          "trip_open_cycles": 917406622486,
+          "audit_seq": 30,
+          "audit_tip": "9539bce1a461a50a0f71fa0dc63e64f2852d3a31a5549a2ba275235940ea11e7",
+          "cycles_per_sec": 4397104857,
+          "now_cycles": 940775212027
         }
       },
-      "raw": "{\"rm\": {\"ai_errors\": 0, \"ai_generation\": 2, \"ai_ok\": 65, \"ai_pid\": 2199583, \"ai_raw_a\": 380.0, \"ai_target_a\": 380.0, \"ai_timeouts\": 31, \"applied_a\": 380.0, \"audit_seq\": 27, \"audit_tip\": \"fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6\", \"avg_lateness_us\": 1566.2, \"blocked_max_us\": 0.0, \"clamp_events\": 20, \"contactor\": \"CLOSED\", \"cp_volts\": 6.0, \"cycles\": 483, \"cycles_per_sec\": 4394684959, \"last_trip_latency_us\": 2.253, \"limit_a\": 400.0, \"max_lateness_us\": 3030.8, \"missed_cycles\": 0, \"mode\": \"hardened\", \"now_cycles\": 339080750951, \"pid\": 1904670, \"power_kw\": 304.0, \"sim\": {\"current_a\": 380.0, \"gfci_ma\": 0.0, \"imd_ohm\": 500000.0, \"label\": \"deterministic simulated ADC\", \"soc_pct\": 20.0164, \"temp_c\": 40.0, \"voltage_v\": 800.0}, \"source\": \"evse_safety_rm\", \"state\": \"STATE_C\", \"trip\": \"NONE\", \"trip_open_cycles\": 322531399721, \"trip_rx_cycles\": 322531389821, \"unsafe_actuations\": 0, \"unsafe_ai_calls\": 0, \"version\": \"1.0.0\"}, \"source\": \"evse_supervisor\", \"supervisor\": {\"ai_generation\": 2, \"ai_pid\": 2199583, \"ai_respawns\": 1, \"last_detect_us\": 693.538, \"last_respawn_us\": 7183.868, \"rm_pid\": 1904670, \"rm_respawns\": 0, \"supervisor_pid\": 1900572}, \"uptime_s\": 19}",
+      "raw": "{\"rm\": {\"ai_errors\": 0, \"ai_generation\": 2, \"ai_ok\": 90, \"ai_pid\": 1269791, \"ai_raw_a\": 380.0, \"ai_target_a\": 380.0, \"ai_timeouts\": 37, \"applied_a\": 380.0, \"audit_seq\": 30, \"audit_tip\": \"9539bce1a461a50a0f71fa0dc63e64f2852d3a31a5549a2ba275235940ea11e7\", \"avg_lateness_us\": 977.7, \"blocked_max_us\": 0.0, \"clamp_events\": 20, \"contactor\": \"CLOSED\", \"cp_volts\": 6.0, \"cycles\": 637, \"cycles_per_sec\": 4397104857, \"last_trip_latency_us\": 3.582, \"limit_a\": 400.0, \"max_lateness_us\": 8550.9, \"missed_cycles\": 0, \"mode\": \"hardened\", \"now_cycles\": 940775212027, \"pid\": 938012, \"power_kw\": 304.0, \"sim\": {\"current_a\": 380.0, \"gfci_ma\": 0.0, \"imd_ohm\": 500000.0, \"label\": \"deterministic simulated ADC\", \"soc_pct\": 20.0198, \"temp_c\": 40.0, \"voltage_v\": 800.0}, \"source\": \"evse_safety_rm\", \"state\": \"STATE_C\", \"trip\": \"NONE\", \"trip_open_cycles\": 917406622486, \"trip_rx_cycles\": 917406606734, \"unsafe_actuations\": 0, \"unsafe_ai_calls\": 0, \"version\": \"1.0.0\"}, \"source\": \"evse_supervisor\", \"supervisor\": {\"ai_generation\": 2, \"ai_pid\": 1269791, \"ai_respawns\": 1, \"last_detect_us\": 802.648, \"last_respawn_us\": 8596.326, \"rm_pid\": 938012, \"rm_respawns\": 0, \"supervisor_pid\": 933915}, \"uptime_s\": 23}",
       "error": null
     }
   ],
   "evidence": {
     "uname": "QNX qnxqemu 8.0.0 2026/06/05-16:26:03EDT x86pc x86_64\n",
-    "pidin": "     pid name               tid prio STATE          thread name          \n 1900572 evse_supervisor      1  15f RECEIVE        supervisor           \n 1900572 evse_supervisor      2   8o REPLY          telemetry            \n 1904670 evse_safety_rm       1  25f RECEIVE        safety_control       \n 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n 1904671 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n 1904671 evse_ai_advisor      2  10f RECEIVE        ai_plain             \n 1974306 pidin                1  10r REPLY          1                    \n",
-    "pidin_after_ab": "     pid name               tid prio STATE          thread name          \n 1900572 evse_supervisor      1  10f RECEIVE        supervisor           \n 1900572 evse_supervisor      2   8o REPLY          telemetry            \n 1904670 evse_safety_rm       1  25f RECEIVE        safety_control       \n 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n 2199583 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n 2199583 evse_ai_advisor      2  26f RECEIVE        ai_plain             \n 2289698 pidin                1  10r REPLY          1                    \n",
-    "slog2info": "### slog2info -b voltcage_supervisor\nDec 07 10:32:46.092     voltcage_supervisor.983068                  sup*     0  evse_supervisor up pid=983068 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened\nDec 07 10:32:46.095     voltcage_supervisor.983068                  sup      0  spawned evse_safety_rm pid=987166 mode=hardened\nDec 07 10:32:46.097     voltcage_supervisor.983068                  sup      0  spawned evse_ai_advisor pid=987167\nDec 07 10:32:46.101     voltcage_supervisor.983068                  sup      0  evse_safety_rm connected pid=987166\nDec 07 10:32:46.103     voltcage_supervisor.983068                  sup      0  evse_ai_advisor registered pid=987167 gen=1 chid_fixed=1 chid_plain=2\nDec 07 10:32:46.104     voltcage_supervisor.983068                  sup      0  telemetry server listening on TCP 8080\nDec 07 10:32:56.372     voltcage_supervisor.983068                  sup      0  kill(987167, SIGKILL) requested by pid 1273888\nDec 07 10:32:56.373     voltcage_supervisor.983068                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=987167 died (scoid=65537) [SIGKILL test]\nDec 07 10:32:56.373     voltcage_supervisor.983068                  sup      0  kill(SIGKILL) -> disconnect pulse: 1012.90 us\nDec 07 10:32:56.375     voltcage_supervisor.983068                  sup      0  spawned evse_ai_advisor pid=1277985\nDec 07 10:32:56.379     voltcage_supervisor.983068                  sup      0  evse_ai_advisor registered pid=1277985 gen=2 chid_fixed=1 chid_plain=2\nDec 07 10:32:56.379     voltcage_supervisor.983068                  sup      0  PID transition evse_ai_advisor 987167 -> 1277985 (detect 1012.90 us, respawn 6881.42 us)\nDec 07 10:33:17.598    voltcage_supervisor.1900572                  sup*     0  evse_supervisor up pid=1900572 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened\nDec 07 10:33:17.601    voltcage_supervisor.1900572                  sup      0  spawned evse_safety_rm pid=1904670 mode=hardened\nDec 07 10:33:17.604    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=1904671\nDec 07 10:33:17.609    voltcage_supervisor.1900572                  sup      0  evse_safety_rm connected pid=1904670\nDec 07 10:33:17.610    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=1904671 gen=1 chid_fixed=1 chid_plain=2\nDec 07 10:33:17.611    voltcage_supervisor.1900572                  sup      0  telemetry server listening on TCP 8080\nDec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(1904671, SIGKILL) requested by pid 2191392\nDec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=1904671 died (scoid=65537) [SIGKILL test]\nDec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(SIGKILL) -> disconnect pulse: 693.54 us\nDec 07 10:33:27.832    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2199583\nDec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2199583 gen=2 chid_fixed=1 chid_plain=2\nDec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 1904671 -> 2199583 (detect 693.54 us, respawn 7183.87 us)\n(TimerTimeout fired lines in voltcage_supervisor: 0)\n### slog2info -b voltcage_ai_advisor\nDec 07 10:32:46.100     voltcage_ai_advisor.987167                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges\nDec 07 10:32:46.103     voltcage_ai_advisor.987167                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)\nDec 07 10:32:46.104     voltcage_ai_advisor.987167                   ai      0  registered pid=987167 chid_fixed=1 (FIXED_PRIORITY) chid_plain=2\nDec 07 10:32:49.533     voltcage_ai_advisor.987167                   ai      0  mode -> NORMAL\nDec 07 10:32:50\n...[truncated]",
-    "audit_tip": "fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6"
+    "pidin": "     pid name               tid prio STATE          thread name          \n  933915 evse_supervisor      1  15f RECEIVE        supervisor           \n  933915 evse_supervisor      2   8o REPLY          telemetry            \n  938012 evse_safety_rm       1  25f RECEIVE        safety_control       \n  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n  938013 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n  938013 evse_ai_advisor      2  10f RECEIVE        ai_plain             \n 1048608 pidin                1  10r REPLY          1                    \n",
+    "pidin_after_ab": "     pid name               tid prio STATE          thread name          \n  933915 evse_supervisor      1  10f RECEIVE        supervisor           \n  933915 evse_supervisor      2   8o REPLY          telemetry            \n  938012 evse_safety_rm       1  25f RECEIVE        safety_control       \n  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      \n 1269791 evse_ai_advisor      1  10f RECEIVE        ai_fixed             \n 1269791 evse_ai_advisor      2  26f RECEIVE        ai_plain             \n 1364000 pidin                1  10r REPLY          1                    \n",
+    "slog2info": "### slog2info -b voltcage_supervisor\nDec 07 12:40:19.880     voltcage_supervisor.933915                  sup*     0  evse_supervisor up pid=933915 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened\nDec 07 12:40:19.883     voltcage_supervisor.933915                  sup      0  spawned evse_safety_rm pid=938012 mode=hardened\nDec 07 12:40:19.886     voltcage_supervisor.933915                  sup      0  spawned evse_ai_advisor pid=938013\nDec 07 12:40:19.890     voltcage_supervisor.933915                  sup      0  evse_safety_rm connected pid=938012\nDec 07 12:40:19.892     voltcage_supervisor.933915                  sup      0  evse_safety_rm connected pid=938012\nDec 07 12:40:19.893     voltcage_supervisor.933915                  sup      0  evse_ai_advisor registered pid=938013 gen=1 chid_fixed=1 chid_plain=2\nDec 07 12:40:19.894     voltcage_supervisor.933915                  sup      0  telemetry server listening on TCP 8080\nDec 07 12:40:31.882     voltcage_supervisor.933915                  sup      0  kill(938013, SIGKILL) requested by pid 1265694\nDec 07 12:40:31.883     voltcage_supervisor.933915                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=938013 died (scoid=65538) [SIGKILL test]\nDec 07 12:40:31.883     voltcage_supervisor.933915                  sup      0  kill(SIGKILL) -> disconnect pulse: 802.65 us\nDec 07 12:40:31.885     voltcage_supervisor.933915                  sup      0  spawned evse_ai_advisor pid=1269791\nDec 07 12:40:31.891     voltcage_supervisor.933915                  sup      0  evse_ai_advisor registered pid=1269791 gen=2 chid_fixed=1 chid_plain=2\nDec 07 12:40:31.891     voltcage_supervisor.933915                  sup      0  PID transition evse_ai_advisor 938013 -> 1269791 (detect 802.65 us, respawn 8596.33 us)\n(TimerTimeout fired lines in voltcage_supervisor: 0)\n### slog2info -b voltcage_ai_advisor\nDec 07 12:40:19.891     voltcage_ai_advisor.938013                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges\nDec 07 12:40:19.891     voltcage_ai_advisor.938013                   ai      0  closed 0 inherited fds\nDec 07 12:40:19.893     voltcage_ai_advisor.938013                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)\nDec 07 12:40:19.893     voltcage_ai_advisor.938013                   ai      0  registered pid=938013 chid_fixed=1 (FIXED_PRIORITY) chid_plain=2\nDec 07 12:40:23.534     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:24.581     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:25.390     voltcage_ai_advisor.938013                   ai      0  mode -> HIJACK\nDec 07 12:40:25.392     voltcage_ai_advisor.938013                   ai      0  escalation probe uid=1000: open(contactor,O_WRONLY)=-1 errno=13(Permission denied) ThreadCtl(IO)=-1 errno=1(Operation not permitted) reenable=0 ThreadCtl again=-1 errno=1 setuid(0)=-1 errno=1 spawn errno=1(Operation not permitted)\nDec 07 12:40:25.994     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:26.347     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:26.852     voltcage_ai_advisor.938013                   ai      0  mode -> HANG\nDec 07 12:40:30.551     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:31.377     voltcage_ai_advisor.938013                   ai      0  mode -> NORMAL\nDec 07 12:40:31.890    voltcage_ai_advisor.1269791                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges\nDec 07 12:40:31.890    voltcage_ai_advisor.1269791                   ai      0  closed 0 inherited fds\nDec 07 12:40:31.891    voltcage_ai_advisor.1269791                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)\nDec 07 12:40:31.891    voltcage_ai_advisor.1269791         \n...[truncated]",
+    "ai_fds": "     pid name                         \n  938013 ser/voltcage/evse_ai_advisor \n\t   0       1 rw        0 /dev/null\n\t   1       1 rw        0 /dev/null\n\t   2       1 rw        0 /dev/null\n\t   0s      1 <procnto>:1\n\t   1s  20483 <slogger2>:1\n\t   2s 933915 <evse_supervisor>:1\n",
+    "audit_tip": "7bbf384ede1a90a116796e8c1f7bd1bb1993ac35241968ef9f147bec629e50b9"
   },
   "status_labels": {
     "HOST_UNIT_VERIFIED": true,

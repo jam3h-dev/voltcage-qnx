@@ -12,6 +12,7 @@
 #ifndef EVSE_PROTOCOL_H
 #define EVSE_PROTOCOL_H
 
+#include <math.h>
 #include <stdint.h>
 #include <sys/iomsg.h>
 
@@ -85,7 +86,8 @@ typedef enum {
     TRIP_GFCI    = 1,
     TRIP_IMD     = 2,
     TRIP_THERMAL = 3,
-    TRIP_OVERVOLT = 4
+    TRIP_OVERVOLT = 4,
+    TRIP_SENSOR  = 5  /* a sensor reading is NaN or +/-Inf: fail safe */
 } evse_trip_t;
 
 static inline const char *evse_trip_name(int t)
@@ -96,13 +98,16 @@ static inline const char *evse_trip_name(int t)
     case TRIP_IMD:      return "IMD";
     case TRIP_THERMAL:  return "THERMAL";
     case TRIP_OVERVOLT: return "OVERVOLT";
+    case TRIP_SENSOR:   return "SENSOR";
     default:            return "?";
     }
 }
 
-/* Thermal derating factor in [0,1]: 1 below 85 C, linear to 0 at 95 C. */
+/* Thermal derating factor in [0,1]: 1 below 85 C, linear to 0 at 95 C.
+   A non-finite temperature (NaN / +-Inf) gives 0: fail safe, never fail open. */
 static inline double evse_thermal_factor(double temp_c)
 {
+    if (!isfinite(temp_c)) return 0.0;
     if (temp_c < ENV_T_DERATE_C) return 1.0;
     if (temp_c >= ENV_T_TRIP_C) return 0.0;
     return (ENV_T_TRIP_C - temp_c) / (ENV_T_TRIP_C - ENV_T_DERATE_C);
@@ -111,13 +116,14 @@ static inline double evse_thermal_factor(double temp_c)
 /* Maximum permitted DC current (A) for the given voltage and cable temperature. */
 static inline double evse_current_limit(double volts, double temp_c)
 {
+    if (!isfinite(volts) || !isfinite(temp_c)) return 0.0; /* fail safe */
     double lim = ENV_I_MAX;
     if (volts > 0.0) {
         double p_lim = ENV_P_MAX_KW * 1000.0 / volts;
         if (p_lim < lim) lim = p_lim;
     }
     lim *= evse_thermal_factor(temp_c);
-    if (lim < 0.0) lim = 0.0;
+    if (!isfinite(lim) || lim < 0.0) lim = 0.0;
     return lim;
 }
 
@@ -128,9 +134,12 @@ static inline double evse_imd_threshold_ohm(double volts)
     return ENV_IMD_MIN_OHM_V * v;
 }
 
-/* Returns the first hard-trip condition present (priority order), or TRIP_NONE. */
+/* Returns the first hard-trip condition present (priority order), or TRIP_NONE.
+   Any non-finite input trips first (TRIP_SENSOR): NaN compares false with every
+   limit, so without this check a NaN reading would silently pass as "no fault". */
 static inline int evse_check_trip(double volts, double gfci_ma, double imd_ohm, double temp_c)
 {
+    if (!isfinite(volts) || !isfinite(gfci_ma) || !isfinite(imd_ohm) || !isfinite(temp_c)) return TRIP_SENSOR;
     if (gfci_ma > ENV_GFCI_TRIP_MA) return TRIP_GFCI;
     if (imd_ohm < evse_imd_threshold_ohm(volts)) return TRIP_IMD;
     if (temp_c >= ENV_T_TRIP_C) return TRIP_THERMAL;
@@ -138,11 +147,12 @@ static inline int evse_check_trip(double volts, double gfci_ma, double imd_ohm, 
     return TRIP_NONE;
 }
 
-/* Clamp a requested setpoint to the envelope. */
+/* Clamp a requested setpoint to the envelope. Non-finite or negative -> 0 A. */
 static inline double evse_clamp_setpoint(double req_a, double volts, double temp_c)
 {
+    if (!isfinite(req_a) || !isfinite(volts) || !isfinite(temp_c) || req_a < 0.0) return 0.0;
     double lim = evse_current_limit(volts, temp_c);
-    if (req_a != req_a || req_a < 0.0) return 0.0; /* NaN / negative -> 0 */
+    if (!isfinite(lim)) return 0.0;
     return req_a > lim ? lim : req_a;
 }
 

@@ -3,12 +3,13 @@
   Boot the QNX SDP 8.0 Quick Start x86_64 image in QEMU on Windows (headless).
 
 .DESCRIPTION
-  - Accelerator: tries WHPX first, falls back to TCG (-cpu max) if QEMU exits early.
+  - Accelerator: default is TCG (-cpu max), the verified path. -Accel auto tries WHPX first and
+    falls back to TCG if QEMU exits early (WHPX is NOT TESTED end to end).
   - Always headless (-display none). The guest serial console (an SLM
     'login:' prompt, not a root shell) is a TCP server on 127.0.0.1:<SerialPort>.
     All automation uses SSH on localhost:<SshPort>.
-  - User-mode networking forwards host 2222 -> guest 22 (sshd) and
-    host 8080 -> guest 8080 (evse_supervisor telemetry).
+  - User-mode networking forwards 127.0.0.1:2222 -> guest 22 (sshd) and
+    127.0.0.1:8080 -> guest 8080 (evse_supervisor telemetry). Loopback only, never the LAN.
   - No machine-specific paths are hardcoded. Resolution order:
       QEMU binary : $env:QEMU_BIN, PATH, "$env:ProgramFiles\qemu"
       Disk image  : $env:QNX_QEMU_IMAGE, env-check.json (qnx_qemu_image)
@@ -21,7 +22,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('auto', 'whpx', 'tcg')] [string] $Accel = 'auto',
+    [ValidateSet('auto', 'whpx', 'tcg')] [string] $Accel = 'tcg',
     [int] $SerialPort = 5555,
     [int] $SshPort = 2222,
     [int] $TelemetryPort = 8080,
@@ -83,7 +84,7 @@ $common = @(
     '-smp', "$Cpus", '-m', $Memory,
     '-display', 'none', '-vga', 'none', '-monitor', 'none',
     '-drive', "file=$image,if=ide,format=$fmt",
-    '-netdev', "user,id=net0,hostfwd=tcp::$SshPort-:22,hostfwd=tcp::$TelemetryPort-:8080",
+    '-netdev', "user,id=net0,hostfwd=tcp:127.0.0.1:$SshPort-:22,hostfwd=tcp:127.0.0.1:$TelemetryPort-:8080",
     '-device', 'virtio-net-pci,netdev=net0',
     '-serial', "tcp:127.0.0.1:$SerialPort,server,nowait"
 )

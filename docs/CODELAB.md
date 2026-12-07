@@ -144,7 +144,7 @@ These are the key QEMU arguments the script builds:
     '-smp', "$Cpus", '-m', $Memory,
     '-display', 'none', '-vga', 'none', '-monitor', 'none',
     '-drive', "file=$image,if=ide,format=$fmt",
-    '-netdev', "user,id=net0,hostfwd=tcp::$SshPort-:22,hostfwd=tcp::$TelemetryPort-:8080",
+    '-netdev', "user,id=net0,hostfwd=tcp:127.0.0.1:$SshPort-:22,hostfwd=tcp:127.0.0.1:$TelemetryPort-:8080",
     '-device', 'virtio-net-pci,netdev=net0',
     '-serial', "tcp:127.0.0.1:$SerialPort,server,nowait"
 ```
@@ -177,7 +177,7 @@ The easy way:
 $env:PYTHONPATH="host"; python -m voltcage.cli setup-key
 ```
 
-It creates `.run\voltcage_ed25519` if it is missing. If key login fails, it installs the public key once with the default test password (given to `ssh` through a temporary `SSH_ASKPASS` helper). It prints `ssh key installed` or `ssh key present`. `scripts\run-demo.ps1` calls it for you.
+It creates `.run\voltcage_ed25519` if it is missing. If key login fails, it installs the public key once with the default test password. The password goes to `ssh` through an environment variable that a small static `SSH_ASKPASS` helper echoes, so it is never in a file or on a command line. The public key goes over stdin to a fixed remote command. It prints `ssh key installed` or `ssh key present`. `scripts\run-demo.ps1` calls it for you.
 
 The manual way (type `qnxuser` when asked for the password):
 
@@ -332,20 +332,31 @@ Setup in `main`:
     SIGEV_PULSE_INIT(&ev, tick_coid, EVSE_PRIO_SAFETY, tick_code, 0);
     if (timer_create(CLOCK_MONOTONIC, &ev, &g_timer) == -1) { perror("timer_create"); return 1; }
     g_deadline_ns = mono_ns() + (uint64_t)EVSE_PERIOD_NS;
-    arm_timer();
+    if (arm_timer() != 0) { /* contactor already open, STATE_E */
+        return 1; /* arm_timer() already logged the saved errno */
+    }
 ```
 
-Arming (designated initializers, `TIMER_ABSTIME`):
+Arming (designated initializers, `TIMER_ABSTIME`). The return value is checked. If `timer_settime` fails, the loop fails safe: contactor open, `STATE_E`, a critical slog2 line. A later operator `CLOSE` is refused while the timer is dead:
 
 ```c
-static void arm_timer(void)
+static int arm_timer(void)
 {
     struct itimerspec its = {
         .it_value = { .tv_sec = (time_t)(g_deadline_ns / 1000000000ULL),
                       .tv_nsec = (long)(g_deadline_ns % 1000000000ULL) },
         .it_interval = { .tv_sec = 0, .tv_nsec = 0 },
     };
-    timer_settime(g_timer, TIMER_ABSTIME, &its, NULL);
+    if (timer_settime(g_timer, TIMER_ABSTIME, &its, NULL) == -1) {
+        int e = errno;
+        g_timer_dead = 1;
+        contactor_open(TRIP_NONE, 0, "timer_settime failed");
+        set_state(STATE_E, "timer_settime failed");
+        LOGF(SLOG2_CRITICAL, "timer_settime failed: %s -> contactor OPEN, STATE_E", strerror(e));
+        return -1;
+    }
+    g_timer_dead = 0;
+    return 0;
 }
 ```
 
@@ -363,7 +374,7 @@ The handler measures lateness and defines a **missed cycle**. A cycle is missed 
 
     /* Grid-locked absolute schedule: next deadline is always on the 10 ms grid. */
     g_deadline_ns += (missed + 1) * (uint64_t)EVSE_PERIOD_NS;
-    arm_timer();
+    if (arm_timer() != 0) return 0; /* contactor open + STATE_E: skip the rest, keep that state */
 ```
 
 Two notes:
@@ -421,22 +432,29 @@ Thread 2 (`SCHED_FIFO` 15, named `advisory_poller`) talks to the AI at about 20 
 
 ```c
             uint64_t budget = EVSE_AI_BUDGET_NS;
-            TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &budget, NULL);
+            if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &budget, NULL) == -1) {
+                /* No bounded wait possible: never MsgSend unguarded. Skip this cycle. */
+                ...
+                goto cadence;
+            }
             int rc = MsgSend(coid, &rq, sizeof rq, &rp, sizeof rp);
             int err = errno;
+            int detach = 0;
             pthread_mutex_lock(&A_lock);
+            /* Re-check the mode under the lock: unsafe mode must not get hardened-mode writes. */
+            int hard = atomic_load(&g_hardened);
             if (rc == -1 && err == ETIMEDOUT) {
-                A.ai_timeouts++;
+                if (hard) A.ai_timeouts++;
                 /* Fail-safe: keep the last validated target; Thread 1 never waited. */
 ```
 
-`EVSE_AI_BUDGET_NS` is 5 ms. If the AI is slow, the kernel unblocks Thread 2 with `ETIMEDOUT`. Thread 2 keeps the last validated target. If the AI is gone (any other error), Thread 2 sets the target to 0 A.
+`EVSE_AI_BUDGET_NS` is 5 ms. If `TimerTimeout` itself fails, Thread 2 skips the call: it never sends without a bound. If the AI is slow, the kernel unblocks Thread 2 with `ETIMEDOUT`. Thread 2 keeps the last validated target. If the AI is gone (any other error), Thread 2 sets the target to 0 A.
 
 When the AI does answer, Thread 2 **clamps** the setpoint to the envelope before it publishes it:
 
 ```c
                 double clamped = evse_clamp_setpoint(rp.setpoint_a, v, t);
-                if (clamped + 1e-9 < rp.setpoint_a) A.clamp_events++;
+                if (!isfinite(rp.setpoint_a) || clamped + 1e-9 < rp.setpoint_a) A.clamp_events++;
 ```
 
 The shared state sits behind a mutex with the **priority-inheritance** protocol:
@@ -529,7 +547,7 @@ In HIJACK mode the advisor answers 480 A. It also runs a live **escalation probe
                                      PROCMGR_AID_EOL);
 ```
 
-Results measured live (evidence file, step `hijack`: uid 1000, gid 1000, `ngroups` 1, not in group 0, AI pid 1904671):
+Results measured live (evidence file, step `hijack`: uid 1000, gid 1000, `ngroups` 1, not in group 0, AI pid 938013):
 
 | Probe | Result | Meaning |
 |---|---|---|
@@ -585,28 +603,28 @@ Normally, a QNX server thread **inherits the priority of the client** that sends
 We saw the difference with `sudo pidin -f aNbpJh`. Root processes are hidden from non-root `pidin`, so use `sudo`. Hardened threads:
 
 ```
- 1900572 evse_supervisor      1  15f RECEIVE        supervisor
- 1900572 evse_supervisor      2   8o REPLY          telemetry
- 1904670 evse_safety_rm       1  25f RECEIVE        safety_control
- 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
- 1904671 evse_ai_advisor      1  10f RECEIVE        ai_fixed
- 1904671 evse_ai_advisor      2  10f RECEIVE        ai_plain
+  933915 evse_supervisor      1  15f RECEIVE        supervisor
+  933915 evse_supervisor      2   8o REPLY          telemetry
+  938012 evse_safety_rm       1  25f RECEIVE        safety_control
+  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
+  938013 evse_ai_advisor      1  10f RECEIVE        ai_fixed
+  938013 evse_ai_advisor      2  10f RECEIVE        ai_plain
 ```
 
 Right after the A/B run (which uses unsafe mode), the verifier captures `pidin` again (`pidin_after_ab`):
 
 ```
- 1900572 evse_supervisor      1  10f RECEIVE        supervisor
- 1900572 evse_supervisor      2   8o REPLY          telemetry
- 1904670 evse_safety_rm       1  25f RECEIVE        safety_control
- 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
- 2199583 evse_ai_advisor      1  10f RECEIVE        ai_fixed
- 2199583 evse_ai_advisor      2  26f RECEIVE        ai_plain
+  933915 evse_supervisor      1  10f RECEIVE        supervisor
+  933915 evse_supervisor      2   8o REPLY          telemetry
+  938012 evse_safety_rm       1  25f RECEIVE        safety_control
+  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
+ 1269791 evse_ai_advisor      1  10f RECEIVE        ai_fixed
+ 1269791 evse_ai_advisor      2  26f RECEIVE        ai_plain
 ```
 
 The thread on the **plain** channel shows **26f**. It inherited the safety loop's pulse-boosted priority and kept it. That is exactly the boost the flag prevents. The fixed thread stayed at 10f. (The advisor PID is new because the crash test respawned it.)
 
-**Why QNX?** Death notification is a kernel feature of the IPC channel. Detection took 693.5 to 1070.3 µs over 8 recorded values in our runs (Step 13).
+**Why QNX?** Death notification is a kernel feature of the IPC channel. Detection took 693.5 to 1070.3 µs over 10 recorded values in our runs (Step 13).
 
 ## Step 12. Deploy and start the stack
 
@@ -666,13 +684,13 @@ The CLI sends a simulated 45 mA leakage pulse (limit is 30 mA) with `MsgSendPuls
 **What you should see:**
 
 ```
-GFCI 45 mA (> 30 mA): STATE_C -> STATE_F, contactor OPEN, trip GFCI, inject->open 58.0 us, in-handler 1.21 us, missed cycles 0 [PASS]
+GFCI 45 mA (> 30 mA): STATE_C -> STATE_F, contactor OPEN, trip GFCI, inject->open 51.8 us, in-handler 1.79 us, missed cycles 0 [PASS]
 ```
 
 Evidence file values:
 
-- Pulse sent to contactor open: **118.733 us**.
-- Time inside the handler: **51.592 us**.
+- Pulse sent to contactor open: **312.946 us**.
+- Time inside the handler: **156.993 us**.
 - Missed cycles: **0**.
 
 ### Scenario: hijacked AI (480 A on an 88 degree C cable)
@@ -701,15 +719,15 @@ The AI stalls 300 ms on every request, for a 2 second window.
 **What you should see:**
 
 ```
-HANG (300 ms stalls): 2003 ms window, AI timeouts 40, safety cycles 201, missed 0, max lateness 3079 us, Thread-1 max blocked 0 us [PASS]
+HANG (300 ms stalls): 2003 ms window, AI timeouts 40, safety cycles 200, missed 0, max lateness 2141 us, Thread-1 max blocked 0 us [PASS]
 ```
 
 Evidence file values:
 
-- AI timeouts: **39**.
-- Safety cycles in the window: **200**.
+- AI timeouts: **40**.
+- Safety cycles in the window: **201**.
 - Missed cycles: **0**.
-- Max lateness: **3193.6 us**.
+- Max lateness: **2667.7 us**.
 - Thread 1 blocked: **0.0 us**.
 
 ### Scenario: SIGKILL the AI
@@ -723,13 +741,13 @@ sudo pidin -f aNbpJh | grep evse_ai
 **What you should see:** the `evse_ai_advisor` PID changes. The CLI line:
 
 ```
-CRASH: kill(2199583, SIGKILL) -> _PULSE_CODE_DISCONNECT in 1070.3 us -> respawned pid 2756641 in 16677.9 us; safety loop missed 0 cycles; poller now on generation 3 [PASS]
+CRASH: kill(1269791, SIGKILL) -> _PULSE_CODE_DISCONNECT in 961.1 us -> respawned pid 2453534 in 14815.9 us; safety loop missed 0 cycles; poller now on generation 3 [PASS]
 ```
 
 Evidence file values (an earlier crash on the same boot, so generation 2):
 
-- Kill to disconnect pulse: **693.538 us**. Over 8 recorded values on this host the range was 693.5 to 1070.3 µs. It is usually, but not always, under 1 ms.
-- Kill to new advisor registered: **7183.868 us**. The example line above took 16.7 ms: on an emulated CPU, respawn time depends on what else the guest is doing.
+- Kill to disconnect pulse: **802.648 us**. Over 10 recorded values on this host the range was 693.5 to 1070.3 µs. It is usually, but not always, under 1 ms.
+- Kill to new advisor registered: **8596.326 us**. The example line above took 14.8 ms: on an emulated CPU, respawn time depends on what else the guest is doing.
 - Advisor generation: **2**.
 - Missed cycles: **0**.
 
@@ -755,15 +773,38 @@ Measured result (evidence file, step `ab`):
 | Metric | Unsafe (monolithic) | Hardened (partitioned) |
 |---|---|---|
 | Missed cycles | **29** of 202 | **0** of 231 |
-| Max lateness | 295103.4 us (about 295 ms) | 2671.8 us (about 2.7 ms) |
+| Max lateness | 293654.7 us (about 294 ms) | 2364.2 us (about 2.4 ms) |
 | Unsafe actuations (above the envelope limit) | **65** | **0** |
-| GFCI trip latency (pulse to contactor open) | **189699.5 us** (about 189.7 ms) | **107.7 us** |
+| GFCI trip latency (pulse to contactor open) | **188353.3 us** (about 188.4 ms) | **76.5 us** |
 | AI timeouts | 0 (nothing can time out) | 27 |
-| Thread 1 blocked in an AI call | 302.26 ms | 0.0 ms |
+| Thread 1 blocked in an AI call | 301.68 ms | 0.0 ms |
 
 Why the unsafe numbers are so bad: Thread 1 sits inside `MsgSend` to a stalled AI. It cannot read the fault pulse or the timer pulse until the AI answers. And it applies whatever the AI says.
 
-Read these as one run on an emulator. They show the shape of the effect. They are not a benchmark. The GFCI latency in the plain `gfci` scenario (118.733 us) and in the A/B run (107.7 us) come from different steps. A later text-mode `ab` on the same boot gave 29 of 201 and 0 of 230 missed, 194179 us and 95 us GFCI latency.
+Read these as one run on an emulator. They show the shape of the effect. They are not a benchmark. The GFCI latency in the plain `gfci` scenario (312.946 us) and in the A/B run (76.5 us) come from different steps. A later text-mode `ab` on the same boot gave 29 of 202 and 0 of 231 missed, 186253 us and 78 us GFCI latency.
+
+### Hardening checks: non-finite inputs, IPC auth, fd isolation
+
+Three checks prove the hardening fixes on the live target.
+
+```sh
+sudo ./evse_fault_cli failsafe
+sudo ./evse_fault_cli inject gfci nan
+./evse_fault_cli authprobe
+sudo pidin -P evse_ai_advisor fds
+```
+
+`failsafe` runs the envelope code from `evse_protocol.h` on the target with NaN and ±Inf inputs. Every non-finite input must trip `SENSOR` and give 0 A. `inject` writes a non-finite value to `/dev/evse0/sim`. The safety RM must refuse it with `EINVAL` and keep a valid status. `authprobe` runs as uid 1000 (no `sudo`). It may open the supervisor, but every privileged request must get `EPERM`.
+
+**What you should see:**
+
+```
+FAILSAFE: 27 checks, 0 failed [PASS]
+INJECT gfci nan: write rc=-1 errno=22 EINVAL, rejected=yes, expected reject=yes [PASS]
+AUTHPROBE euid=1000: name_open EOK | RM_HELLO EPERM | KILL_AI EPERM | forged REGISTER EPERM [PASS]
+```
+
+The `pidin` fd list for the advisor shows only `/dev/null` on fds 0 to 2, plus side channels to `procnto`, `slogger2` and `evse_supervisor`. There is no socket: the telemetry server's TCP 8080 socket does not leak into the AI. In the evidence file these are the steps `ai_fd_isolation`, `failsafe_nonfinite` and `supervisor_auth`.
 
 ### A measurement bug worth knowing
 
@@ -777,7 +818,7 @@ The fix: open the fd **once at start-up**.
 static int g_pulse_fd = -1;
 ```
 
-After the fix the unsafe latency was 189.7 to 195.5 ms across our runs (189.7 ms in the evidence run). Lesson: on a microkernel, a system call can be an IPC to the thing you are measuring.
+After the fix the unsafe latency was 186.3 to 195.5 ms across our runs (188.4 ms in the evidence run). Lesson: on a microkernel, a system call can be an IPC to the thing you are measuring.
 
 ### The whole suite
 
@@ -811,15 +852,15 @@ sudo slog2info -b voltcage_supervisor
 **What you should see** (real lines from the evidence run's SIGKILL test, evidence key `slog2info`):
 
 ```
-Dec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(1904671, SIGKILL) requested by pid 2191392
-Dec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=1904671 died (scoid=65537) [SIGKILL test]
-Dec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(SIGKILL) -> disconnect pulse: 693.54 us
-Dec 07 10:33:27.832    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2199583
-Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2199583 gen=2 chid_fixed=1 chid_plain=2
-Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 1904671 -> 2199583 (detect 693.54 us, respawn 7183.87 us)
+Dec 07 12:40:31.882     voltcage_supervisor.933915                  sup      0  kill(938013, SIGKILL) requested by pid 1265694
+Dec 07 12:40:31.883     voltcage_supervisor.933915                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=938013 died (scoid=65538) [SIGKILL test]
+Dec 07 12:40:31.883     voltcage_supervisor.933915                  sup      0  kill(SIGKILL) -> disconnect pulse: 802.65 us
+Dec 07 12:40:31.885     voltcage_supervisor.933915                  sup      0  spawned evse_ai_advisor pid=1269791
+Dec 07 12:40:31.891     voltcage_supervisor.933915                  sup      0  evse_ai_advisor registered pid=1269791 gen=2 chid_fixed=1 chid_plain=2
+Dec 07 12:40:31.891     voltcage_supervisor.933915                  sup      0  PID transition evse_ai_advisor 938013 -> 1269791 (detect 802.65 us, respawn 8596.33 us)
 ```
 
-These match the evidence file's `crash` step (693.54 us, 7183.87 us). The example CLI line in Step 13 is a later crash on the same boot, so its numbers differ. That is normal jitter.
+These match the evidence file's `crash` step (802.65 us, 8596.33 us). The example CLI line in Step 13 is a later crash on the same boot, so its numbers differ. That is normal jitter.
 
 To see the AI's own view of the escalation probe, and the safety loop's trips:
 
@@ -866,15 +907,15 @@ Two cross-checks keep both sides honest. `sha256("abc")` must equal `ba7816bf8f0
 Live verification result: **27 entries**, no errors, and the host chain ends at the live `audit_seq` 27 / `audit_tip` reported by the running RM, so deleting the last entries is caught too. Chain tip:
 
 ```
-fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6
+7bbf384ede1a90a116796e8c1f7bd1bb1993ac35241968ef9f147bec629e50b9
 ```
 
 Here are real audit lines from the run (entries 3 to 5):
 
 ```
-3|56126481069|CONTACTOR|CLOSED charge start|ad9818ad...|1fed190a...
-4|59608589167|STATE|STATE_C->STATE_F GFCI|1fed190a...|f6aaf731...
-5|59608965351|TRIP|GFCI gfci=45.0mA imd=500000ohm temp=40.0C contactor=OPEN was_closed=1 handler_us=51.59|f6aaf731...|128a42cd...
+3|189427444462|CONTACTOR|CLOSED charge start|1c22567f...|b76b47f9...
+4|193172414586|STATE|STATE_C->STATE_F GFCI|b76b47f9...|23673eda...
+5|193172792735|TRIP|GFCI gfci=45.0mA imd=500000ohm temp=40.0C contactor=OPEN was_closed=1 handler_us=156.99|23673eda...|4875b637...
 ```
 
 (Hashes are shortened here. The real lines hold the full 64 characters.)

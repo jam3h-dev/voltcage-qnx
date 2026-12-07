@@ -20,6 +20,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -77,6 +78,12 @@ static inline uint64_t mono_ns(void)
 static inline double cycles_to_us(uint64_t c)
 {
     return (double)c * 1e6 / (double)g_cps;
+}
+
+/* ClockCycles() deltas: never underflow. */
+static inline uint64_t cycles_since(uint64_t now, uint64_t start)
+{
+    return now > start ? now - start : 0;
 }
 
 /* ------------------------------------------------------------- plant state */
@@ -140,17 +147,20 @@ static void audit(const char *event, const char *fmt, ...)
 }
 
 /* ------------------------------------------------------- supervisor lookup */
-static int g_sup_coid = -1;
+/* One supervisor connection per thread (no shared coid between Thread 1 and Thread 2). */
+static __thread int t_sup_coid = -1;
 
 static int sup_connect(void)
 {
-    if (g_sup_coid >= 0) return g_sup_coid;
-    g_sup_coid = name_open(EVSE_SUPERVISOR_NAME, 0);
-    if (g_sup_coid >= 0) {
+    if (t_sup_coid >= 0) return t_sup_coid;
+    t_sup_coid = name_open(EVSE_SUPERVISOR_NAME, _NAME_FLAG_COF_CLOEXEC);
+    if (t_sup_coid >= 0) {
         evse_sup_simple_t m = { .hdr = { .type = EVSE_MSG_SUP_RM_HELLO } };
-        (void)MsgSend(g_sup_coid, &m, sizeof m, NULL, 0);
+        uint64_t budget = 50000000ULL; /* 50 ms: never stall on a stuck supervisor */
+        (void)TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &budget, NULL);
+        (void)MsgSend(t_sup_coid, &m, sizeof m, NULL, 0);
     }
-    return g_sup_coid;
+    return t_sup_coid;
 }
 
 /* Returns a coid to the advisor channel (fixed or plain), or -1. */
@@ -159,12 +169,12 @@ static int advisor_connect(int fixed, evse_sup_advisor_info_t *out)
     if (sup_connect() < 0) return -1;
     evse_sup_simple_t m = { .hdr = { .type = EVSE_MSG_SUP_GET_ADVISOR } };
     evse_sup_advisor_info_t info;
-    if (MsgSend(g_sup_coid, &m, sizeof m, &info, sizeof info) == -1) {
-        if (errno == EBADF || errno == ESRCH) { name_close(g_sup_coid); g_sup_coid = -1; }
+    if (MsgSend(t_sup_coid, &m, sizeof m, &info, sizeof info) == -1) {
+        if (errno == EBADF || errno == ESRCH) { name_close(t_sup_coid); t_sup_coid = -1; }
         return -1;
     }
     int chid = fixed ? info.chid_fixed : info.chid_plain;
-    int coid = ConnectAttach(0, info.pid, chid, _NTO_SIDE_CHANNEL, 0);
+    int coid = ConnectAttach(0, info.pid, chid, _NTO_SIDE_CHANNEL, _NTO_COF_CLOEXEC);
     if (coid >= 0 && out) *out = info;
     return coid;
 }
@@ -189,7 +199,7 @@ static void contactor_open(int trip, uint64_t rx_cycles, const char *why)
         P.trip = trip;
         P.trip_rx_cycles = rx_cycles ? rx_cycles : now;
         P.trip_open_cycles = now;
-        P.last_trip_latency_us = cycles_to_us(now - P.trip_rx_cycles);
+        P.last_trip_latency_us = cycles_to_us(cycles_since(now, P.trip_rx_cycles));
         set_state(STATE_F, evse_trip_name(trip));
         audit("TRIP", "%s gfci=%.1fmA imd=%.0fohm temp=%.1fC contactor=OPEN was_closed=%d handler_us=%.2f",
               evse_trip_name(trip), P.gfci_ma, P.imd_ohm, P.temp_c, was_closed, P.last_trip_latency_us);
@@ -273,7 +283,7 @@ static void unsafe_inline_ai_call(void)
     uint64_t t0 = ClockCycles();
     /* NO TimerTimeout: the safety loop blocks for as long as the AI wants. */
     int rc = MsgSend(g_unsafe_coid, &rq, sizeof rq, &rp, sizeof rp);
-    double blocked = cycles_to_us(ClockCycles() - t0);
+    double blocked = cycles_to_us(cycles_since(ClockCycles(), t0));
     if (blocked > P.blocked_max_us) P.blocked_max_us = blocked;
     P.unsafe_ai_calls++;
     pthread_mutex_lock(&A_lock);
@@ -293,14 +303,26 @@ static void unsafe_inline_ai_call(void)
 static timer_t g_timer;
 static uint64_t g_deadline_ns;
 
-static void arm_timer(void)
+static int g_timer_dead; /* timer_settime failed: plant parked in STATE_E */
+
+/* Returns 0 on success. On failure: fail safe (contactor open, STATE_E). */
+static int arm_timer(void)
 {
     struct itimerspec its = {
         .it_value = { .tv_sec = (time_t)(g_deadline_ns / 1000000000ULL),
                       .tv_nsec = (long)(g_deadline_ns % 1000000000ULL) },
         .it_interval = { .tv_sec = 0, .tv_nsec = 0 },
     };
-    timer_settime(g_timer, TIMER_ABSTIME, &its, NULL);
+    if (timer_settime(g_timer, TIMER_ABSTIME, &its, NULL) == -1) {
+        int e = errno;
+        g_timer_dead = 1;
+        contactor_open(TRIP_NONE, 0, "timer_settime failed");
+        set_state(STATE_E, "timer_settime failed");
+        LOGF(SLOG2_CRITICAL, "timer_settime failed: %s -> contactor OPEN, STATE_E", strerror(e));
+        return -1;
+    }
+    g_timer_dead = 0;
+    return 0;
 }
 
 static int tick_handler(message_context_t *ctp, int code, unsigned flags, void *handle)
@@ -317,7 +339,7 @@ static int tick_handler(message_context_t *ctp, int code, unsigned flags, void *
 
     /* Grid-locked absolute schedule: next deadline is always on the 10 ms grid. */
     g_deadline_ns += (missed + 1) * (uint64_t)EVSE_PERIOD_NS;
-    arm_timer();
+    if (arm_timer() != 0) return 0; /* contactor open + STATE_E: skip the rest, keep that state */
 
     P.ticks_in_state++;
     int hardened = atomic_load(&g_hardened);
@@ -350,7 +372,8 @@ static int tick_handler(message_context_t *ctp, int code, unsigned flags, void *
         P.applied_a = hardened ? evse_clamp_setpoint(target, P.voltage_v, P.temp_c) : target;
         if (P.applied_a > P.limit_a + 1e-6) P.unsafe_actuations++;
         P.current_a = P.applied_a;
-        P.soc_pct += P.current_a * P.voltage_v / 1000.0 / 3600.0 / 100.0 * 0.01 / 0.75; /* ~75 kWh pack */
+        if (isfinite(P.current_a))
+            P.soc_pct += P.current_a * P.voltage_v / 1000.0 / 3600.0 / 100.0 * 0.01 / 0.75; /* ~75 kWh pack */
         if (P.soc_pct > 99.0) P.soc_pct = 99.0;
     } else {
         P.applied_a = 0.0;
@@ -381,34 +404,60 @@ static iofunc_attr_t attr_contactor, attr_status, attr_sim;
 static char g_status_buf[4096];
 static size_t g_status_len;
 
+/* Format a double for JSON: non-finite values become null (never "nan"/"inf"). */
+static void jnum(char *b, size_t n, const char *fmt, double v)
+{
+    if (isfinite(v) && fabs(v) >= 1e15) snprintf(b, n, "%.6g", v); /* huge but finite: keep it short */
+    else if (isfinite(v)) snprintf(b, n, fmt, v);
+    else snprintf(b, n, "null");
+}
+
 static void build_status(void)
 {
+    char j_cp[24], j_v[24], j_i[24], j_gfci[24], j_imd[24], j_temp[24], j_soc[24], j_lim[24], j_raw[24],
+        j_tgt[24], j_app[24], j_kw[24], j_late_max[24], j_late_avg[24], j_blk[24], j_tl[24];
     advisory_t a;
     pthread_mutex_lock(&A_lock);
     a = A;
     pthread_mutex_unlock(&A_lock);
     double avg_late_us = P.cycles ? (double)P.lateness_sum_ns / (double)P.cycles / 1000.0 : 0.0;
+    jnum(j_cp, sizeof j_cp, "%.1f", evse_state_cp_volts(P.state));
+    jnum(j_v, sizeof j_v, "%.2f", P.voltage_v);
+    jnum(j_i, sizeof j_i, "%.2f", P.current_a);
+    jnum(j_gfci, sizeof j_gfci, "%.3f", P.gfci_ma);
+    jnum(j_imd, sizeof j_imd, "%.1f", P.imd_ohm);
+    jnum(j_temp, sizeof j_temp, "%.3f", P.temp_c);
+    jnum(j_soc, sizeof j_soc, "%.4f", P.soc_pct);
+    jnum(j_lim, sizeof j_lim, "%.3f", P.limit_a);
+    jnum(j_raw, sizeof j_raw, "%.3f", a.ai_raw_a);
+    jnum(j_tgt, sizeof j_tgt, "%.3f", a.ai_target_a);
+    jnum(j_app, sizeof j_app, "%.3f", P.applied_a);
+    jnum(j_kw, sizeof j_kw, "%.3f", P.voltage_v * P.current_a / 1000.0);
+    jnum(j_late_max, sizeof j_late_max, "%.1f", P.lateness_max_ns / 1000.0);
+    jnum(j_late_avg, sizeof j_late_avg, "%.1f", avg_late_us);
+    jnum(j_blk, sizeof j_blk, "%.1f", P.blocked_max_us);
+    jnum(j_tl, sizeof j_tl, "%.3f", P.last_trip_latency_us);
     int n = snprintf(g_status_buf, sizeof g_status_buf,
         "{\"source\":\"evse_safety_rm\",\"version\":\"%s\",\"pid\":%d,\"mode\":\"%s\","
-        "\"state\":\"%s\",\"cp_volts\":%.1f,\"contactor\":\"%s\",\"trip\":\"%s\","
-        "\"sim\":{\"label\":\"deterministic simulated ADC\",\"voltage_v\":%.2f,\"current_a\":%.2f,"
-        "\"gfci_ma\":%.3f,\"imd_ohm\":%.1f,\"temp_c\":%.3f,\"soc_pct\":%.4f},"
-        "\"limit_a\":%.3f,\"ai_raw_a\":%.3f,\"ai_target_a\":%.3f,\"applied_a\":%.3f,\"power_kw\":%.3f,"
-        "\"cycles\":%llu,\"missed_cycles\":%llu,\"max_lateness_us\":%.1f,\"avg_lateness_us\":%.1f,"
+        "\"state\":\"%s\",\"cp_volts\":%s,\"contactor\":\"%s\",\"trip\":\"%s\","
+        "\"sim\":{\"label\":\"deterministic simulated ADC\",\"voltage_v\":%s,\"current_a\":%s,"
+        "\"gfci_ma\":%s,\"imd_ohm\":%s,\"temp_c\":%s,\"soc_pct\":%s},"
+        "\"limit_a\":%s,\"ai_raw_a\":%s,\"ai_target_a\":%s,\"applied_a\":%s,\"power_kw\":%s,"
+        "\"cycles\":%llu,\"missed_cycles\":%llu,\"max_lateness_us\":%s,\"avg_lateness_us\":%s,"
         "\"unsafe_actuations\":%llu,\"clamp_events\":%llu,\"ai_ok\":%llu,\"ai_timeouts\":%llu,"
         "\"ai_errors\":%llu,\"ai_generation\":%u,\"ai_pid\":%d,\"unsafe_ai_calls\":%llu,"
-        "\"blocked_max_us\":%.1f,\"last_trip_latency_us\":%.3f,\"trip_rx_cycles\":%llu,"
+        "\"blocked_max_us\":%s,\"last_trip_latency_us\":%s,\"trip_rx_cycles\":%llu,"
         "\"trip_open_cycles\":%llu,\"audit_seq\":%llu,\"audit_tip\":\"%s\",\"cycles_per_sec\":%llu,"
         "\"now_cycles\":%llu}\n",
         VOLTCAGE_VERSION, (int)getpid(), atomic_load(&g_hardened) ? "hardened" : "unsafe",
-        evse_state_name(P.state), evse_state_cp_volts(P.state), P.contactor_closed ? "CLOSED" : "OPEN",
-        evse_trip_name(P.trip), P.voltage_v, P.current_a, P.gfci_ma, P.imd_ohm, P.temp_c, P.soc_pct,
-        P.limit_a, a.ai_raw_a, a.ai_target_a, P.applied_a, P.voltage_v * P.current_a / 1000.0,
-        (unsigned long long)P.cycles, (unsigned long long)P.missed_cycles, P.lateness_max_ns / 1000.0,
-        avg_late_us, (unsigned long long)P.unsafe_actuations, (unsigned long long)a.clamp_events,
+        evse_state_name(P.state), j_cp, P.contactor_closed ? "CLOSED" : "OPEN",
+        evse_trip_name(P.trip), j_v, j_i, j_gfci, j_imd, j_temp, j_soc,
+        j_lim, j_raw, j_tgt, j_app, j_kw,
+        (unsigned long long)P.cycles, (unsigned long long)P.missed_cycles, j_late_max,
+        j_late_avg, (unsigned long long)P.unsafe_actuations, (unsigned long long)a.clamp_events,
         (unsigned long long)a.ai_ok, (unsigned long long)a.ai_timeouts, (unsigned long long)a.ai_errors,
-        a.ai_generation, a.ai_pid, (unsigned long long)P.unsafe_ai_calls, P.blocked_max_us,
-        P.last_trip_latency_us, (unsigned long long)P.trip_rx_cycles,
+        a.ai_generation, a.ai_pid, (unsigned long long)P.unsafe_ai_calls, j_blk,
+        j_tl, (unsigned long long)P.trip_rx_cycles,
         (unsigned long long)P.trip_open_cycles, g_seq, g_tip, (unsigned long long)g_cps,
         (unsigned long long)ClockCycles());
     g_status_len = (n > 0 && (size_t)n < sizeof g_status_buf) ? (size_t)n : 0;
@@ -440,6 +489,10 @@ static void handle_contactor_cmd(const char *cmd)
         contactor_open(TRIP_NONE, 0, "operator command");
         set_state(STATE_B, "operator open");
     } else if (!strncmp(cmd, "CLOSE", 5)) {
+        if (g_timer_dead) {
+            audit("DENY", "CLOSE refused: tick timer dead");
+            return;
+        }
         if (evse_check_trip(P.voltage_v, P.gfci_ma, P.imd_ohm, P.temp_c) == TRIP_NONE) {
             if (P.state != STATE_C) { set_state(STATE_B, "operator"); set_state(STATE_C, "operator close"); }
             contactor_close("operator command");
@@ -449,13 +502,53 @@ static void handle_contactor_cmd(const char *cmd)
     }
 }
 
+/* Numeric sim keys need a fully parsed, finite value. Returns EOK or EINVAL. */
+static int sim_is_numeric_key(const char *k)
+{
+    return !strcmp(k, "temp") || !strcmp(k, "gfci") || !strcmp(k, "imd") || !strcmp(k, "voltage") ||
+           !strcmp(k, "soc");
+}
+
+static int sim_parse(const char *line, char *key, double *val, int *numeric)
+{
+    int used = 0;
+    *numeric = 0;
+    *val = 0.0;
+    if (sscanf(line, "%31s%n", key, &used) < 1) return EOK; /* blank line: ignored */
+    if (!sim_is_numeric_key(key)) return EOK;
+    *numeric = 1;
+    const char *p = line + used;
+    while (isspace((unsigned char)*p)) p++;
+    if (!*p) return EINVAL;
+    char *end = NULL;
+    double v = strtod(p, &end);
+    if (end == p) return EINVAL;
+    while (isspace((unsigned char)*end)) end++;
+    if (*end) return EINVAL;      /* trailing junk */
+    if (!isfinite(v)) return EINVAL; /* nan / inf / overflow */
+    *val = v;
+    return EOK;
+}
+
 static void handle_sim_cmd(char *line)
 {
     char key[32];
-    double val = 0.0;
-    int n = sscanf(line, "%31s %lf", key, &val);
-    if (n < 1) return;
-    if (!strcmp(key, "reset")) {
+    double val;
+    int numeric;
+    if (sim_parse(line, key, &val, &numeric) != EOK) return; /* validated earlier in io_write */
+    if (numeric) {
+        if (!strcmp(key, "temp")) P.temp_c = val;
+        else if (!strcmp(key, "gfci")) P.gfci_ma = val;
+        else if (!strcmp(key, "imd")) P.imd_ohm = val;
+        else if (!strcmp(key, "voltage")) P.voltage_v = val;
+        else P.soc_pct = val;
+        audit("SIM", "%s=%.3f", key, val);
+        evaluate_faults(ClockCycles());
+    } else if (!strcmp(key, "reset")) {
+        if (g_timer_dead) { /* try to bring the tick back before resuming */
+            g_deadline_ns = mono_ns() + (uint64_t)EVSE_PERIOD_NS;
+            if (arm_timer() != 0) return;
+        }
         reset_charging("sim reset");
     } else if (!strcmp(key, "stats")) {
         reset_stats();
@@ -474,15 +567,6 @@ static void handle_sim_cmd(char *line)
                 LOGF(SLOG2_WARNING, "mode -> %s", h ? "hardened" : "unsafe");
             }
         }
-    } else if (n == 2) {
-        if (!strcmp(key, "temp")) P.temp_c = val;
-        else if (!strcmp(key, "gfci")) P.gfci_ma = val;
-        else if (!strcmp(key, "imd")) P.imd_ohm = val;
-        else if (!strcmp(key, "voltage")) P.voltage_v = val;
-        else if (!strcmp(key, "soc")) P.soc_pct = val;
-        else return;
-        audit("SIM", "%s=%.3f", key, val);
-        evaluate_faults(ClockCycles());
     }
 }
 
@@ -493,11 +577,26 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
     if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) return ENOSYS;
     if (ocb->attr == &attr_status) return EROFS;
     size_t nbytes = _IO_WRITE_GET_NBYTES(msg);
-    char buf[256];
-    size_t take = nbytes < sizeof buf - 1 ? nbytes : sizeof buf - 1;
-    if (resmgr_msgget(ctp, buf, take, sizeof msg->i) == -1) return errno;
-    buf[take] = '\0';
+    char buf[256], chk[256];
+    if (nbytes >= sizeof buf) return EMSGSIZE; /* never truncate silently */
+    if (resmgr_msgget(ctp, buf, nbytes, sizeof msg->i) == -1) return errno;
+    buf[nbytes] = '\0';
     char *save = NULL;
+    if (ocb->attr == &attr_sim) {
+        /* Pass 1: validate every line; reject the whole write before any state change. */
+        memcpy(chk, buf, nbytes + 1);
+        for (char *line = strtok_r(chk, "\n;", &save); line; line = strtok_r(NULL, "\n;", &save)) {
+            char key[32];
+            double val;
+            int numeric;
+            if (sim_parse(line, key, &val, &numeric) != EOK) {
+                audit("SIM_REJECT", "%.64s", line);
+                LOGF(SLOG2_WARNING, "sim write rejected: non-finite or unparsable value (key=%s)", key);
+                return EINVAL;
+            }
+        }
+    }
+    save = NULL;
     for (char *line = strtok_r(buf, "\n;", &save); line; line = strtok_r(NULL, "\n;", &save)) {
         if (ocb->attr == &attr_contactor) handle_contactor_cmd(line);
         else handle_sim_cmd(line);
@@ -536,29 +635,45 @@ static void *advisory_thread(void *arg)
         if (coid >= 0) {
             evse_adv_reply_t rp;
             uint64_t budget = EVSE_AI_BUDGET_NS;
-            TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &budget, NULL);
+            if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &budget, NULL) == -1) {
+                /* No bounded wait possible: never MsgSend unguarded. Skip this cycle. */
+                static uint64_t n_tt;
+                pthread_mutex_lock(&A_lock);
+                A.ai_errors++;
+                pthread_mutex_unlock(&A_lock);
+                if ((++n_tt % 10) == 1) /* rate-limited: first, then every 10th */
+                    LOGF(SLOG2_ERROR, "advisory: TimerTimeout failed (%s), cycle skipped total=%llu",
+                         strerror(errno), (unsigned long long)n_tt);
+                goto cadence;
+            }
             int rc = MsgSend(coid, &rq, sizeof rq, &rp, sizeof rp);
             int err = errno;
+            int detach = 0;
             pthread_mutex_lock(&A_lock);
+            /* Re-check the mode under the lock: unsafe mode must not get hardened-mode writes. */
+            int hard = atomic_load(&g_hardened);
             if (rc == -1 && err == ETIMEDOUT) {
-                A.ai_timeouts++;
+                if (hard) A.ai_timeouts++;
                 /* Fail-safe: keep the last validated target; Thread 1 never waited. */
             } else if (rc == -1) {
-                A.ai_errors++;
-                A.ai_target_a = 0.0; /* advisor gone: fall back to a safe 0 A target */
-                pthread_mutex_unlock(&A_lock);
-                ConnectDetach(coid);
-                coid = -1;
-                pthread_mutex_lock(&A_lock);
-            } else {
+                if (hard) {
+                    A.ai_errors++;
+                    A.ai_target_a = 0.0; /* advisor gone: fall back to a safe 0 A target */
+                }
+                detach = 1;
+            } else if (hard) {
                 double v = A.hint_voltage_v, t = A.hint_temp_c;
                 double clamped = evse_clamp_setpoint(rp.setpoint_a, v, t);
-                if (clamped + 1e-9 < rp.setpoint_a) A.clamp_events++;
+                if (!isfinite(rp.setpoint_a) || clamped + 1e-9 < rp.setpoint_a) A.clamp_events++;
                 A.ai_raw_a = rp.setpoint_a;
                 A.ai_target_a = clamped; /* only validated targets ever reach Thread 1 */
                 A.ai_ok++;
             }
             pthread_mutex_unlock(&A_lock);
+            if (detach) {
+                ConnectDetach(coid);
+                coid = -1;
+            }
             if (rc == -1 && err == ETIMEDOUT) {
                 static uint64_t n_to;
                 if ((++n_to % 10) == 1) /* rate-limited: first, then every 10th */
@@ -566,6 +681,7 @@ static void *advisory_thread(void *arg)
                          (unsigned long long)n_to);
             }
         }
+cadence:
         /* 20 Hz advisory cadence on an absolute schedule. */
         next += 50000000ULL;
         uint64_t now = mono_ns();
@@ -577,11 +693,12 @@ static void *advisory_thread(void *arg)
 }
 
 /* ------------------------------------------------------------------- main */
-static void set_fifo(pthread_t th, int prio)
+static int set_fifo(pthread_t th, int prio)
 {
     struct sched_param sp = { .sched_priority = prio };
     int rc = pthread_setschedparam(th, SCHED_FIFO, &sp);
     if (rc != EOK) LOGF(SLOG2_ERROR, "pthread_setschedparam(%d) failed: %s", prio, strerror(rc));
+    return rc;
 }
 
 static void usage(const char *p)
@@ -602,7 +719,12 @@ int main(int argc, char **argv)
     log_init();
     memset(g_tip, '0', 64);
     g_tip[64] = '\0';
-    g_audit_fd = open(EVSE_AUDIT_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    g_audit_fd = open(EVSE_AUDIT_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (g_audit_fd < 0) {
+        perror("open " EVSE_AUDIT_LOG);
+        LOGF(SLOG2_CRITICAL, "cannot open audit log: %s", strerror(errno));
+        return 1;
+    }
 
     /* Shared advisory state guarded by a priority-inheritance mutex. */
     pthread_mutexattr_t ma;
@@ -619,8 +741,15 @@ int main(int argc, char **argv)
     audit("BOOT", "evse_safety_rm %s pid=%d mode=%s cps=%llu", VOLTCAGE_VERSION, (int)getpid(),
           hardened ? "hardened" : "unsafe", (unsigned long long)g_cps);
 
+    /* Eager supervisor connect before FIFO 25 and the timer (non-fatal; retried lazily). */
+    if (sup_connect() < 0) LOGF(SLOG2_WARNING, "evse_supervisor not reachable yet (will retry lazily)");
+
     /* Thread 1 = this thread. */
-    set_fifo(pthread_self(), EVSE_PRIO_SAFETY);
+    int frc = set_fifo(pthread_self(), EVSE_PRIO_SAFETY);
+    if (frc != EOK) {
+        fprintf(stderr, "pthread_setschedparam(SCHED_FIFO %d): %s (need root)\n", EVSE_PRIO_SAFETY, strerror(frc));
+        return 1;
+    }
 
     dispatch_t *dpp = dispatch_create();
     if (!dpp) { perror("dispatch_create"); return 1; }
@@ -650,9 +779,13 @@ int main(int argc, char **argv)
     }
 
     /* Fault pulses first (fixed codes), then allocate the tick code. */
-    pulse_attach(dpp, 0, PULSE_EVSE_GFCI_FAULT, fault_handler, NULL);
-    pulse_attach(dpp, 0, PULSE_EVSE_IMD_FAULT, fault_handler, NULL);
-    pulse_attach(dpp, 0, PULSE_EVSE_THERMAL_FAULT, fault_handler, NULL);
+    if (pulse_attach(dpp, 0, PULSE_EVSE_GFCI_FAULT, fault_handler, NULL) == -1 ||
+        pulse_attach(dpp, 0, PULSE_EVSE_IMD_FAULT, fault_handler, NULL) == -1 ||
+        pulse_attach(dpp, 0, PULSE_EVSE_THERMAL_FAULT, fault_handler, NULL) == -1) {
+        perror("pulse_attach (fault)");
+        LOGF(SLOG2_CRITICAL, "fault pulse_attach failed: %s", strerror(errno));
+        return 1;
+    }
     int tick_code = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, tick_handler, NULL);
     int tick_coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
     if (tick_code == -1 || tick_coid == -1) { perror("pulse_attach/message_connect"); return 1; }
@@ -661,7 +794,9 @@ int main(int argc, char **argv)
     SIGEV_PULSE_INIT(&ev, tick_coid, EVSE_PRIO_SAFETY, tick_code, 0);
     if (timer_create(CLOCK_MONOTONIC, &ev, &g_timer) == -1) { perror("timer_create"); return 1; }
     g_deadline_ns = mono_ns() + (uint64_t)EVSE_PERIOD_NS;
-    arm_timer();
+    if (arm_timer() != 0) { /* contactor already open, STATE_E */
+        return 1; /* arm_timer() already logged the saved errno */
+    }
 
     /* Thread 2: AI advisory poller at SCHED_FIFO 15. */
     pthread_attr_t ta;
@@ -681,6 +816,7 @@ int main(int argc, char **argv)
     fflush(stdout);
 
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
+    if (!ctp) { perror("dispatch_context_alloc"); return 1; }
     for (;;) {
         dispatch_context_t *c = dispatch_block(ctp);
         if (!c) {

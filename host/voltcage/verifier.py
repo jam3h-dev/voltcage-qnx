@@ -18,7 +18,8 @@ from . import __version__, audit, envelope
 from .bridge import BridgeError, QnxBridge
 
 BINARIES = ("evse_safety_rm", "evse_ai_advisor", "evse_supervisor", "evse_fault_cli")
-REQUIRED_LIVE_STEPS = ("envelope_crosscheck", "gfci", "hijack", "hang", "crash", "ab", "audit_chain")
+REQUIRED_LIVE_STEPS = ("ai_fd_isolation", "envelope_crosscheck", "gfci", "hijack", "hang", "crash", "ab",
+                       "audit_chain", "failsafe_nonfinite", "supervisor_auth")
 RAW_LIMIT = 4000
 
 HONESTY_NOTE = (
@@ -117,6 +118,65 @@ def _audit_step(bridge: QnxBridge) -> dict[str, Any]:
                  raw="\n".join(lines[-40:]), error="; ".join(errors) if errors else None)
 
 
+def _ai_fd_step(bridge: QnxBridge) -> dict[str, Any]:
+    """The AI advisor must hold no network fd: no 8080, no socket, no tcp."""
+    name = "ai_fd_isolation"
+    try:
+        r = bridge.ssh("sudo pidin -P evse_ai_advisor fds", timeout=30)
+    except Exception as exc:  # noqa: BLE001
+        return _step(name, "FAIL", error=f"{type(exc).__name__}: {exc}")
+    out = r.stdout or ""
+    if r.returncode != 0 or not out.strip():
+        return _step(name, "FAIL", raw=out, error=f"pidin failed or empty (rc={r.returncode}): {r.stderr}")
+    if "evse_ai_advisor" not in out:
+        return _step(name, "FAIL", raw=out, error="advisor not found in pidin output")
+    bad = [ln.strip() for ln in out.splitlines()
+           if "8080" in ln or "socket" in ln.lower() or "tcp" in ln.lower()]
+    return _step(name, "FAIL" if bad else "PASS", {"lines": len(out.splitlines()), "network_lines": bad},
+                 raw=out, error=("network fd in AI advisor: " + "; ".join(bad)) if bad else None)
+
+
+def _failsafe_step(bridge: QnxBridge) -> dict[str, Any]:
+    """In-process non-finite checks must pass; non-finite sim writes must be rejected with EINVAL."""
+    name = "failsafe_nonfinite"
+    errors: list[str] = []
+    summary: dict[str, Any] = {}
+    try:
+        fs = bridge.run_cli(["failsafe"])
+        summary["failsafe"] = {k: fs.get(k) for k in ("checks", "failed", "pass")}
+        if fs.get("pass") is not True:
+            errors.append(f"failsafe failed: {fs.get('failures')}")
+        for key, val in (("gfci", "nan"), ("temp", "inf"), ("voltage", "-inf")):
+            d = bridge.run_cli(["inject", key, val])
+            ok = d.get("errno_name") == "EINVAL" and d.get("rejected") is True and isinstance(d.get("status"), dict)
+            summary[f"inject_{key}_{val}"] = {"errno_name": d.get("errno_name"), "rejected": d.get("rejected"),
+                                              "status_is_object": isinstance(d.get("status"), dict)}
+            if not ok:
+                errors.append(f"inject {key} {val} not rejected with EINVAL + status object")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"{type(exc).__name__}: {exc}")
+    return _step(name, "FAIL" if errors else "PASS", summary, raw=json.dumps(summary, sort_keys=True),
+                 error="; ".join(errors) if errors else None)
+
+
+def _auth_step(bridge: QnxBridge) -> dict[str, Any]:
+    """As non-root, the supervisor must answer EPERM to RM_HELLO, KILL_AI and a forged REGISTER."""
+    name = "supervisor_auth"
+    try:
+        d = bridge.run_cli(["authprobe"], sudo=False)
+    except Exception as exc:  # noqa: BLE001
+        return _step(name, "FAIL", error=f"{type(exc).__name__}: {exc}")
+    errors = [] if d.get("pass") is True else ["authprobe pass is not true"]
+    summary: dict[str, Any] = {"euid": d.get("euid")}
+    for k in ("rm_hello", "kill_ai", "forged_register"):
+        e = (d.get(k) or {}).get("errno_name") if isinstance(d.get(k), dict) else None
+        summary[k] = e
+        if e != "EPERM":
+            errors.append(f"{k} errno_name={e!r}, expected EPERM")
+    return _step(name, "FAIL" if errors else "PASS", summary, raw=json.dumps(d, sort_keys=True),
+                 error="; ".join(errors) if errors else None)
+
+
 def _capture(name: str, fn: Callable[[], str]) -> dict[str, Any]:
     try:
         text = fn()
@@ -179,6 +239,8 @@ def run_live_verification(bridge: QnxBridge, repo_root: Path, binaries_dir: Path
         guarded("start_stack_hardened", lambda: _must_start(bridge))
         time.sleep(settle_s)
 
+    # Right after the stack starts, before any scenario touches the AI advisor.
+    steps.append(_ai_fd_step(bridge))
     steps.append(_capture("uname", bridge.uname))
     steps.append(_capture("pidin", bridge.pidin))
     steps.append(_envelope_step(bridge))
@@ -192,6 +254,9 @@ def run_live_verification(bridge: QnxBridge, repo_root: Path, binaries_dir: Path
     steps.append(_capture("pidin_after_ab", bridge.pidin))
     steps.append(_capture("slog2info", bridge.slog2info))
     steps.append(_audit_step(bridge))
+    # After the audit anchor so the audit_seq of the A/B scenarios stays unchanged.
+    steps.append(_failsafe_step(bridge))
+    steps.append(_auth_step(bridge))
     try:
         tel = bridge.telemetry()
         steps.append(_step("telemetry", "PASS", tel, raw=json.dumps(tel, sort_keys=True)))
@@ -201,6 +266,7 @@ def run_live_verification(bridge: QnxBridge, repo_root: Path, binaries_dir: Path
     by_name = {s["name"]: s for s in steps}
     report["evidence"] = {k: by_name[k]["raw"] for k in ("uname", "pidin", "pidin_after_ab", "slog2info")
                           if k in by_name}
+    report["evidence"]["ai_fds"] = by_name.get("ai_fd_isolation", {}).get("raw", "")
     audit_data = by_name.get("audit_chain", {}).get("data", {})
     report["evidence"]["audit_tip"] = audit_data.get("tip")
     report["status_labels"]["QNX_LIVE_QEMU_VERIFIED"] = bool(
@@ -209,9 +275,7 @@ def run_live_verification(bridge: QnxBridge, repo_root: Path, binaries_dir: Path
 
 
 def _must_start(bridge: QnxBridge) -> None:
-    r = bridge.start_stack("hardened")
-    if r.returncode != 0:
-        raise BridgeError(f"start_stack rc={r.returncode}: {r.stderr or r.stdout}")
+    bridge.start_stack("hardened")  # raises BridgeError on non-zero exit
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +352,7 @@ def render_html(report: dict[str, Any]) -> str:
 
     ev = report.get("evidence", {})
     pres = "".join(f"<h4>{_e(k)}</h4><pre>{_e(ev.get(k) or 'not captured')}</pre>"
-                   for k in ("uname", "pidin", "slog2info", "audit_tip"))
+                   for k in ("uname", "pidin", "slog2info", "ai_fds", "audit_tip"))
     bins = "".join(f"<tr><th>{_e(k)}</th><td>{_badge(v)}</td></tr>" for k, v in report.get("binaries", {}).items())
     host = report.get("host", {})
     reason = report.get("reason")

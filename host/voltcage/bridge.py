@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 import urllib.request
@@ -13,6 +15,9 @@ from typing import Any, Callable, Sequence
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REMOTE_DIR = "/data/home/qnxuser/voltcage"
 DAEMONS = ("evse_supervisor", "evse_safety_rm", "evse_ai_advisor")
+_TOKEN = re.compile(r"^[A-Za-z0-9_-]+$")
+_REMOTE_DIR = re.compile(r"^/[A-Za-z0-9_./-]+$")
+_q = shlex.quote
 
 
 # Throw-away known_hosts for the local QEMU guest. Not os.devnull: Git for Windows'
@@ -58,6 +63,9 @@ class QnxBridge:
         self.ssh_port = int(env.get("VOLTCAGE_SSH_PORT", "2222"))
         self.telemetry_port = int(env.get("VOLTCAGE_TELEMETRY_PORT", "8080"))
         self.remote_dir = env.get("VOLTCAGE_REMOTE_DIR", DEFAULT_REMOTE_DIR)
+        if not _REMOTE_DIR.fullmatch(self.remote_dir):
+            raise BridgeError(f"bad VOLTCAGE_REMOTE_DIR {self.remote_dir!r}: need an absolute path "
+                              "of [A-Za-z0-9_./-]")
         self.user = "qnxuser"
         self.key = Path(env.get("VOLTCAGE_SSH_KEY", str(root / ".run" / "voltcage_ed25519")))
         self.runner = runner or _default_runner
@@ -103,22 +111,29 @@ class QnxBridge:
             return "present"
         pw = password or os.environ.get("VOLTCAGE_GUEST_PASSWORD", "qnxuser")
         pub = Path(str(self.key) + ".pub").read_text(encoding="ascii").strip()
-        remote = ("mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-                  f"(grep -qF '{pub}' ~/.ssh/authorized_keys 2>/dev/null || echo '{pub}' >> ~/.ssh/authorized_keys) "
-                  "&& chmod 600 ~/.ssh/authorized_keys")
+        if "\n" in pub or "\r" in pub:
+            raise BridgeError("public key file must hold exactly one line")
+        # Static remote command: the key arrives on stdin, nothing is interpolated.
+        remote = ("umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys "
+                  "&& { [ -s ~/.ssh/authorized_keys ] && [ -n \"$(tail -c1 ~/.ssh/authorized_keys)\" ] "
+                  "&& echo >> ~/.ssh/authorized_keys; true; } "
+                  "&& read -r k && { grep -qxF \"$k\" ~/.ssh/authorized_keys "
+                  "|| printf '%s\n' \"$k\" >> ~/.ssh/authorized_keys; } && chmod 600 ~/.ssh/authorized_keys")
         with tempfile.TemporaryDirectory() as td:
+            # Static helper: it only echoes an env var, so the password is never in a file or argv.
+            # Windows: delayed expansion keeps & | < > ^ % literal; a password with "!" is unsupported.
             helper = Path(td) / ("askpass.cmd" if os.name == "nt" else "askpass.sh")
-            helper.write_text(f"@echo {pw}\r\n" if os.name == "nt" else f"#!/bin/sh\necho '{pw}'\n",
-                              encoding="ascii")
+            helper.write_bytes(b"@echo off\r\nsetlocal EnableDelayedExpansion\r\necho(!VOLTCAGE_ASKPASS_PW!\r\n" if os.name == "nt"
+                               else b'#!/bin/sh\nprintf \'%s\n\' "$VOLTCAGE_ASKPASS_PW"\n')
             helper.chmod(0o700)
             env = dict(os.environ, SSH_ASKPASS=str(helper), SSH_ASKPASS_REQUIRE="force",
-                       DISPLAY=os.environ.get("DISPLAY", "x"))
+                       VOLTCAGE_ASKPASS_PW=pw, DISPLAY=os.environ.get("DISPLAY", "x"))
             argv = [_tool("ssh"), "-o", "StrictHostKeyChecking=no", "-o", f"UserKnownHostsFile={_KNOWN_HOSTS}",
                     "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "-o", "PubkeyAuthentication=no",
                     "-o", "PreferredAuthentications=password,keyboard-interactive",
                     "-p", str(self.ssh_port), f"{self.user}@{self.host}", remote]
             r = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env,
-                               stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                               input=pub + "\n", encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise BridgeError(f"key install failed (ssh exit {r.returncode}): {r.stderr.strip()}")
         if not self.reachable():
@@ -127,7 +142,7 @@ class QnxBridge:
 
     # ---- deploy / lifecycle -----------------------------------------------
     def deploy(self, local_paths: Sequence[Path]) -> None:
-        r = self.ssh(f"mkdir -p {self.remote_dir}")
+        r = self.ssh(f"mkdir -p {_q(self.remote_dir)}")
         if r.returncode != 0:
             raise BridgeError(f"mkdir failed: {r.stderr}")
         paths = [str(p) for p in local_paths]
@@ -137,14 +152,17 @@ class QnxBridge:
             r = self.runner(argv, 180)
             if r.returncode != 0:
                 raise BridgeError(f"scp failed: {r.stderr}")
-        r = self.ssh(f"chmod +x {self.remote_dir}/*")
+        r = self.ssh(f"chmod +x {_q(self.remote_dir)}/*")
         if r.returncode != 0:
             raise BridgeError(f"chmod failed: {r.stderr}")
 
     def start_stack(self, mode: str = "hardened") -> subprocess.CompletedProcess:
         if mode not in ("hardened", "unsafe"):
             raise ValueError("mode must be 'hardened' or 'unsafe'")
-        return self.ssh(f"sudo {self.remote_dir}/evse_supervisor --{mode}-mode --daemon")
+        r = self.ssh(f"sudo {_q(self.remote_dir + '/evse_supervisor')} --{mode}-mode --daemon")
+        if r.returncode != 0:
+            raise BridgeError(f"start_stack rc={r.returncode}: {r.stderr or r.stdout}")
+        return r
 
     def stop_stack(self) -> None:
         try:
@@ -153,9 +171,13 @@ class QnxBridge:
             pass
 
     # ---- CLI --------------------------------------------------------------
-    def run_cli(self, args: Sequence[str], timeout: float = 120) -> dict[str, Any]:
-        quoted = " ".join(args)
-        r = self.ssh(f"sudo {self.remote_dir}/evse_fault_cli {quoted} --json", timeout=timeout)
+    def run_cli(self, args: Sequence[str], timeout: float = 120, sudo: bool = True) -> dict[str, Any]:
+        for a in args:
+            if not isinstance(a, str) or not _TOKEN.fullmatch(a):
+                raise BridgeError(f"bad CLI argument {a!r}: must match [A-Za-z0-9_-]+")
+        quoted = " ".join(_q(a) for a in args)
+        cmd = f"{_q(self.remote_dir + '/evse_fault_cli')} {quoted} --json"
+        r = self.ssh(("sudo " if sudo else "") + cmd, timeout=timeout)
         if r.returncode != 0:
             raise BridgeError(f"evse_fault_cli {quoted} rc={r.returncode}: {r.stderr or r.stdout}")
         for line in reversed((r.stdout or "").splitlines()):

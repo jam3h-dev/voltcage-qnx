@@ -53,6 +53,7 @@ static time_t g_start;
 static pthread_mutex_t S_lock;
 static evse_sup_status_t S;
 static int g_ai_scoid = -1, g_rm_scoid = -1;
+static pid_t g_ai_spawn_pid = -1; /* pid we last spawned for evse_ai_advisor */
 static int32_t g_ai_chid_fixed = -1, g_ai_chid_plain = -1;
 
 /* Pending SIGKILL measurement. */
@@ -90,6 +91,7 @@ static pid_t spawn_child(const char *name, const char *arg)
 static void spawn_ai(void)
 {
     pid_t p = spawn_child("evse_ai_advisor", NULL);
+    g_ai_spawn_pid = p;
     LOGF(SLOG2_INFO, "spawned evse_ai_advisor pid=%d", (int)p);
 }
 
@@ -105,7 +107,7 @@ static void spawn_rm(void)
 /* ---------------------------------------------------------------- telemetry */
 static int read_rm_status(char *buf, size_t sz)
 {
-    int fd = open(EVSE_DEV_STATUS, O_RDONLY);
+    int fd = open(EVSE_DEV_STATUS, O_RDONLY | O_CLOEXEC);
     if (fd == -1) return -1;
     ssize_t n = read(fd, buf, sz - 1);
     close(fd);
@@ -129,8 +131,9 @@ static void http_reply(int fd, const char *status, const char *body)
 static void *telemetry_thread(void *arg)
 {
     (void)arg;
-    int s = socket(AF_INET, SOCK_STREAM, 0);
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s == -1) { LOGF(SLOG2_ERROR, "telemetry socket: %s", strerror(errno)); return NULL; }
+    (void)fcntl(s, F_SETFD, FD_CLOEXEC); /* fallback if SOCK_CLOEXEC is ignored */
     int one = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(EVSE_TELEMETRY_PORT),
@@ -142,8 +145,9 @@ static void *telemetry_thread(void *arg)
     }
     LOGF(SLOG2_INFO, "telemetry server listening on TCP %d", EVSE_TELEMETRY_PORT);
     for (;;) {
-        int c = accept(s, NULL, NULL);
+        int c = accept4(s, NULL, NULL, SOCK_CLOEXEC);
         if (c == -1) { if (errno == EINTR) continue; usleep(10000); continue; }
+        (void)fcntl(c, F_SETFD, FD_CLOEXEC);
         struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
         setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
         char req[1024];
@@ -189,7 +193,7 @@ static void handle_disconnect(int scoid)
         pthread_mutex_unlock(&S_lock);
         if (g_kill_rcvid != -1) {
             g_kill.disconnect_cycles = now;
-            g_kill.detect_us = cyc_us(now - g_kill.kill_cycles);
+            g_kill.detect_us = cyc_us(now > g_kill.kill_cycles ? now - g_kill.kill_cycles : 0);
         }
         LOGF(SLOG2_CRITICAL, "_PULSE_CODE_DISCONNECT: evse_ai_advisor pid=%d died (scoid=%d)%s", old, scoid,
              g_kill_rcvid != -1 ? " [SIGKILL test]" : "");
@@ -210,6 +214,13 @@ static void handle_disconnect(int scoid)
 static void handle_register(int rcvid, const struct _msg_info *info, const evse_sup_register_t *r)
 {
     uint64_t now = ClockCycles();
+    /* Authenticate with the kernel-supplied pid, never the payload alone. */
+    if (r->pid != info->pid || info->pid <= 0 || info->pid != g_ai_spawn_pid) {
+        LOGF(SLOG2_WARNING, "REGISTER rejected: payload pid=%d kernel pid=%d spawned pid=%d", (int)r->pid,
+             (int)info->pid, (int)g_ai_spawn_pid);
+        MsgError(rcvid, EPERM);
+        return;
+    }
     pthread_mutex_lock(&S_lock);
     int old = S.ai_pid;
     S.ai_pid = r->pid;
@@ -227,7 +238,7 @@ static void handle_register(int rcvid, const struct _msg_info *info, const evse_
         g_kill.new_pid = r->pid;
         g_kill.generation = gen;
         g_kill.respawn_cycles = now;
-        g_kill.respawn_us = cyc_us(now - g_kill.kill_cycles);
+        g_kill.respawn_us = cyc_us(now > g_kill.kill_cycles ? now - g_kill.kill_cycles : 0);
         g_kill.cycles_per_sec = g_cps;
         pthread_mutex_lock(&S_lock);
         S.last_detect_us = g_kill.detect_us;
@@ -275,7 +286,16 @@ int main(int argc, char **argv)
     log_init();
     signal(SIGCHLD, SIG_IGN); /* auto-reap children */
     signal(SIGPIPE, SIG_IGN);
-    pthread_mutex_init(&S_lock, NULL);
+    pthread_mutexattr_t ma;
+    int mrc = pthread_mutexattr_init(&ma);
+    if (mrc == 0) mrc = pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
+    if (mrc == 0) mrc = pthread_mutex_init(&S_lock, &ma);
+    if (mrc != 0) {
+        LOGF(SLOG2_CRITICAL, "S_lock init (PRIO_INHERIT) failed: %s", strerror(mrc));
+        fprintf(stderr, "evse_supervisor: mutex init: %s\n", strerror(mrc));
+        return 1;
+    }
+    pthread_mutexattr_destroy(&ma);
     memset(&S, 0, sizeof S);
     S.supervisor_pid = getpid();
     S.ai_pid = -1;
@@ -296,7 +316,12 @@ int main(int argc, char **argv)
     pthread_attr_setschedpolicy(&ta, SCHED_OTHER);
     struct sched_param tsp = { .sched_priority = 8 };
     pthread_attr_setschedparam(&ta, &tsp);
-    pthread_create(&th, &ta, telemetry_thread, NULL);
+    int prc = pthread_create(&th, &ta, telemetry_thread, NULL);
+    if (prc != 0) {
+        LOGF(SLOG2_CRITICAL, "pthread_create(telemetry) failed: %s", strerror(prc));
+        fprintf(stderr, "evse_supervisor: pthread_create: %s\n", strerror(prc));
+        return 1;
+    }
     pthread_setname_np(th, "telemetry");
     pthread_setname_np(pthread_self(), "supervisor");
 
@@ -323,8 +348,33 @@ int main(int argc, char **argv)
             if (msg.pulse.code == _PULSE_CODE_DISCONNECT) handle_disconnect(msg.pulse.scoid);
             continue;
         }
+        if (info.srcmsglen < (int)sizeof(evse_hdr_t)) { MsgError(rcvid, EBADMSG); continue; }
         if (msg.hdr.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); continue; }
         if (msg.hdr.type > _IO_BASE && msg.hdr.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); continue; }
+
+        /* Exact size check per message type, before any field is used. */
+        size_t want;
+        switch (msg.hdr.type) {
+        case EVSE_MSG_SUP_REGISTER: want = sizeof(evse_sup_register_t); break;
+        case EVSE_MSG_SUP_RM_HELLO:
+        case EVSE_MSG_SUP_GET_ADVISOR:
+        case EVSE_MSG_SUP_KILL_AI:
+        case EVSE_MSG_SUP_STATUS: want = sizeof(evse_sup_simple_t); break;
+        default: MsgError(rcvid, ENOSYS); continue;
+        }
+        if ((size_t)info.srcmsglen != want || (size_t)info.msglen != want) { MsgError(rcvid, EBADMSG); continue; }
+
+        /* RM_HELLO and KILL_AI are privileged: root clients only. */
+        if (msg.hdr.type == EVSE_MSG_SUP_RM_HELLO || msg.hdr.type == EVSE_MSG_SUP_KILL_AI) {
+            struct _client_info ci;
+            int euid = ConnectClientInfo(info.scoid, &ci, 0) == -1 ? -1 : (int)ci.cred.euid;
+            if (euid != 0) {
+                LOGF(SLOG2_WARNING, "msg type %u denied: client pid=%d euid=%d", (unsigned)msg.hdr.type,
+                     (int)info.pid, euid);
+                MsgError(rcvid, EPERM);
+                continue;
+            }
+        }
 
         switch (msg.hdr.type) {
         case EVSE_MSG_SUP_REGISTER:

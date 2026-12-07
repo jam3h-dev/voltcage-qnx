@@ -16,13 +16,13 @@ Same workload, same binaries, two architectures. The workload is: a hijacked AI 
 |---|---|---|
 | Missed 10 ms safety cycles | **29** of 202 | **0** of 231 |
 | Unsafe actuations (current above envelope) | **65** | **0** |
-| GFCI ground-fault trip latency | **189.7 ms** | **107.7 µs** |
+| GFCI ground-fault trip latency | **188.4 ms** | **76.5 µs** |
 | Longest safety-loop stall caused by the AI | **302 ms** | **0 ms** |
-| Max timer lateness | 295.1 ms | 2.7 ms |
+| Max timer lateness | 293.7 ms | 2.4 ms |
 
 A **missed cycle** is a 10 ms tick that Thread 1 serviced 10 ms or more after its deadline, so a whole period was lost. The next deadline then moves forward by whole periods to stay on the grid.
 
-Source: `reports/qnx8_live_evidence.json`, step `ab`, run of 2026-12-07 10:33 UTC. Numbers move a little from run to run on an emulator; the shape does not.
+Source: `reports/qnx8_live_evidence.json`, step `ab`, run of 2026-12-07 12:40 UTC. Numbers move a little from run to run on an emulator; the shape does not.
 
 > **Honesty note.** The electrical values (V / A / GFCI / IMD / temperature) are **deterministic simulated ADC inputs**. Everything else is **live QNX 8.0 kernel execution**: IPC, `SCHED_FIFO`, `PTHREAD_PRIO_INHERIT`, `procmgr_ability`, `TimerTimeout`, `ClockCycles()`, `slog2`, resource-manager permissions, and `SIGKILL` respawn.
 
@@ -61,24 +61,24 @@ Real thread priorities captured with `sudo pidin -f aNbpJh` on the live guest (e
 
 ```text
      pid name               tid prio STATE          thread name
- 1900572 evse_supervisor      1  15f RECEIVE        supervisor
- 1900572 evse_supervisor      2   8o REPLY          telemetry
- 1904670 evse_safety_rm       1  25f RECEIVE        safety_control
- 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
- 1904671 evse_ai_advisor      1  10f RECEIVE        ai_fixed
- 1904671 evse_ai_advisor      2  10f RECEIVE        ai_plain
+  933915 evse_supervisor      1  15f RECEIVE        supervisor
+  933915 evse_supervisor      2   8o REPLY          telemetry
+  938012 evse_safety_rm       1  25f RECEIVE        safety_control
+  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
+  938013 evse_ai_advisor      1  10f RECEIVE        ai_fixed
+  938013 evse_ai_advisor      2  10f RECEIVE        ai_plain
 ```
 
 And right after the A/B run (evidence key `pidin_after_ab`). The advisor was respawned by the crash test, so its PID is new. Look at `ai_plain`:
 
 ```text
      pid name               tid prio STATE          thread name
- 1900572 evse_supervisor      1  10f RECEIVE        supervisor
- 1900572 evse_supervisor      2   8o REPLY          telemetry
- 1904670 evse_safety_rm       1  25f RECEIVE        safety_control
- 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
- 2199583 evse_ai_advisor      1  10f RECEIVE        ai_fixed
- 2199583 evse_ai_advisor      2  26f RECEIVE        ai_plain
+  933915 evse_supervisor      1  10f RECEIVE        supervisor
+  933915 evse_supervisor      2   8o REPLY          telemetry
+  938012 evse_safety_rm       1  25f RECEIVE        safety_control
+  938012 evse_safety_rm       2  15f NANOSLEEP      advisory_poller
+ 1269791 evse_ai_advisor      1  10f RECEIVE        ai_fixed
+ 1269791 evse_ai_advisor      2  26f RECEIVE        ai_plain
 ```
 
 ---
@@ -89,20 +89,23 @@ Each row links a QNX mechanism to the code that uses it and to the live evidence
 
 | QNX 8.0 mechanism | Where in the code | Live evidence (QEMU, QNX 8.0.0) |
 |---|---|---|
-| Resource manager, real permission check | [evse_safety_rm.c:639](qnx_target/src/evse_safety_rm.c#L639), [:645](qnx_target/src/evse_safety_rm.c#L645) | `ls -la /dev/evse0`: `nrw------- root root contactor`, `nr--r--r-- root root status`. Advisor `open(contactor, O_WRONLY)` → `-1 EACCES` (`hijack.probe.open_contactor`) |
+| Resource manager, real permission check | [evse_safety_rm.c:768](qnx_target/src/evse_safety_rm.c#L768), [:774](qnx_target/src/evse_safety_rm.c#L774) | `ls -la /dev/evse0`: `nrw------- root root contactor`, `nr--r--r-- root root status`. Advisor `open(contactor, O_WRONLY)` → `-1 EACCES` (`hijack.probe.open_contactor`) |
 | `procmgr_ability` DENY + LOCK, root and non-root domains | [evse_ai_advisor.c:71](qnx_target/src/evse_ai_advisor.c#L71), [:92](qnx_target/src/evse_ai_advisor.c#L92) | `ThreadCtl(_NTO_TCTL_IO)` → `-1 EPERM`. Re-enable request returns 0, but `ThreadCtl` is still `EPERM`: the lock holds. `posix_spawn` → `EPERM`. Order matters: lock IO/MEM_PHYS/SPAWN/PRIORITY → drop UID → lock SETUID (locking SETUID first makes `setuid()` fail with `EPERM`) |
 | Non-root UID drop + supplementary groups cleared | [evse_ai_advisor.c:84](qnx_target/src/evse_ai_advisor.c#L84), [:88](qnx_target/src/evse_ai_advisor.c#L88) | `uid=1000 euid=1000 gid=1000`, `ngroups=1`, `in_group0=false` (`setgroups` removes root's group 0); `setuid(0)` → `-1 EPERM` |
-| `_NTO_CHF_FIXED_PRIORITY` | [evse_ai_advisor.c:239](qnx_target/src/evse_ai_advisor.c#L239) | `pidin_after_ab`: `ai_fixed` stays at `10f`, but `ai_plain` sits at **`26f`**. In unsafe mode the plain channel let it inherit the boosted safety-loop priority, and it kept it. The fixed channel prevents exactly that |
-| `SCHED_FIFO` 25 / 15 / 10 | [evse_safety_rm.c:583](qnx_target/src/evse_safety_rm.c#L583) | `pidin`: `safety_control 25f`, `advisory_poller 15f`, `ai_fixed 10f` |
-| 100 Hz `timer_create` + `TIMER_ABSTIME` + `SIGEV_PULSE_INIT` | [evse_safety_rm.c:303](qnx_target/src/evse_safety_rm.c#L303), [:661](qnx_target/src/evse_safety_rm.c#L661) | `hang`: 200 cycles in 2003.1 ms, **0 missed**, max lateness 3.2 ms |
-| `TimerTimeout(_NTO_TIMEOUT_SEND \| _NTO_TIMEOUT_REPLY)` 5 ms | [evse_safety_rm.c:539](qnx_target/src/evse_safety_rm.c#L539) | `hang`: 39 AI timeouts in 2 s, Thread 1 blocked 0 µs |
-| `PTHREAD_PRIO_INHERIT` mutex | [evse_safety_rm.c:610](qnx_target/src/evse_safety_rm.c#L610) | Shared advisory state between Thread 2 (15) and Thread 1 (25) |
-| Pulses: `pulse_attach` + `MsgSendPulse` | [evse_safety_rm.c:653](qnx_target/src/evse_safety_rm.c#L653), [evse_fault_cli.c:199](qnx_target/src/evse_fault_cli.c#L199) | `gfci`: `STATE_C → STATE_F`, contactor `OPEN`, inject→open **118.7 µs**, 0 missed cycles |
-| `ClockCycles()` + `SYSPAGE_ENTRY(qtime)->cycles_per_sec` | [evse_safety_rm.c:188](qnx_target/src/evse_safety_rm.c#L188), [:601](qnx_target/src/evse_safety_rm.c#L601) | All latencies above; `cycles_per_sec` = 4 394 684 959 |
-| `name_attach` channel with `_NTO_CHF_DISCONNECT` | [evse_supervisor.c:287](qnx_target/src/evse_supervisor.c#L287), [:323](qnx_target/src/evse_supervisor.c#L323) | `crash`: `kill(SIGKILL)` → `_PULSE_CODE_DISCONNECT` in **693.5 µs**. Observed range over 8 recorded values on this host: 693.5–1070.3 µs, so it is not always under 1 ms |
-| `SIGKILL` + `posix_spawn` respawn | [evse_supervisor.c:363](qnx_target/src/evse_supervisor.c#L363), [:82](qnx_target/src/evse_supervisor.c#L82) | PID `1904671 → 2199583`, respawned in 7.2 ms, safety loop missed **0** cycles |
-| `slog2` structured logging (`slog2_register`, `slog2f`, `slog2c`) | [evse_safety_rm.c:59](qnx_target/src/evse_safety_rm.c#L59), [evse_supervisor.c:236](qnx_target/src/evse_supervisor.c#L236), [evse_ai_advisor.c:233](qnx_target/src/evse_ai_advisor.c#L233) | `slog2info -b voltcage_supervisor`: `PID transition evse_ai_advisor 1904671 -> 2199583 (detect 693.54 us, respawn 7183.87 us)` |
+| `_NTO_CHF_FIXED_PRIORITY` | [evse_ai_advisor.c:247](qnx_target/src/evse_ai_advisor.c#L247) | `pidin_after_ab`: `ai_fixed` stays at `10f`, but `ai_plain` sits at **`26f`**. In unsafe mode the plain channel let it inherit the boosted safety-loop priority, and it kept it. The fixed channel prevents exactly that |
+| `SCHED_FIFO` 25 / 15 / 10 | [evse_safety_rm.c:699](qnx_target/src/evse_safety_rm.c#L699) | `pidin`: `safety_control 25f`, `advisory_poller 15f`, `ai_fixed 10f` |
+| 100 Hz `timer_create` + `TIMER_ABSTIME` + `SIGEV_PULSE_INIT` | [evse_safety_rm.c:316](qnx_target/src/evse_safety_rm.c#L316), [:794](qnx_target/src/evse_safety_rm.c#L794) | `hang`: 201 cycles in 2003.3 ms, **0 missed**, max lateness 2.7 ms. A failed `timer_settime` fails safe: contactor open, `STATE_E`, critical slog2 |
+| `TimerTimeout(_NTO_TIMEOUT_SEND \| _NTO_TIMEOUT_REPLY)` 5 ms | [evse_safety_rm.c:638](qnx_target/src/evse_safety_rm.c#L638) | `hang`: 40 AI timeouts in 2 s, Thread 1 blocked 0 µs. If `TimerTimeout` fails, the `MsgSend` is skipped |
+| `PTHREAD_PRIO_INHERIT` mutex | [evse_safety_rm.c:732](qnx_target/src/evse_safety_rm.c#L732) | Shared advisory state between Thread 2 (15) and Thread 1 (25) |
+| Pulses: `pulse_attach` + `MsgSendPulse` | [evse_safety_rm.c:782](qnx_target/src/evse_safety_rm.c#L782), [evse_fault_cli.c:204](qnx_target/src/evse_fault_cli.c#L204) | `gfci`: `STATE_C → STATE_F`, contactor `OPEN`, inject→open **312.9 µs**, 0 missed cycles |
+| `ClockCycles()` + `SYSPAGE_ENTRY(qtime)->cycles_per_sec` | [evse_safety_rm.c:198](qnx_target/src/evse_safety_rm.c#L198), [:718](qnx_target/src/evse_safety_rm.c#L718) | All latencies above; `cycles_per_sec` = 4 397 104 857 |
+| `name_attach` channel with `_NTO_CHF_DISCONNECT` | [evse_supervisor.c:307](qnx_target/src/evse_supervisor.c#L307), [:348](qnx_target/src/evse_supervisor.c#L348) | `crash`: `kill(SIGKILL)` → `_PULSE_CODE_DISCONNECT` in **802.6 µs**. Observed range over 10 recorded values on this host: 693.5–1070.3 µs, so it is not always under 1 ms |
+| `SIGKILL` + `posix_spawn` respawn | [evse_supervisor.c:413](qnx_target/src/evse_supervisor.c#L413), [:83](qnx_target/src/evse_supervisor.c#L83) | PID `938013 → 1269791`, respawned in 8.6 ms, safety loop missed **0** cycles |
+| `slog2` structured logging (`slog2_register`, `slog2f`, `slog2c`) | [evse_safety_rm.c:60](qnx_target/src/evse_safety_rm.c#L60), [evse_supervisor.c:247](qnx_target/src/evse_supervisor.c#L247), [evse_ai_advisor.c:240](qnx_target/src/evse_ai_advisor.c#L240) | `slog2info -b voltcage_supervisor`: `PID transition evse_ai_advisor 938013 -> 1269791 (detect 802.65 us, respawn 8596.33 us)` |
 | SHA-256 hash-chained audit | [sha256.h](qnx_target/include/sha256.h), [evse_safety_rm.c](qnx_target/src/evse_safety_rm.c) `audit()` | `audit_chain`: 27 entries verified on the host, and the last entry matches the live `audit_seq`/`audit_tip` from the running safety RM (so a cut-off tail is caught). C and Python agree on `sha256("abc")` and on the known-vector tip `4cb39cdf…2c765c2c` |
+| Supervisor IPC authentication (`ConnectClientInfo`, exact message sizes) | [evse_supervisor.c:365](qnx_target/src/evse_supervisor.c#L365), [:370](qnx_target/src/evse_supervisor.c#L370), [:218](qnx_target/src/evse_supervisor.c#L218) | `supervisor_auth`: as uid 1000, `name_open` works, but `RM_HELLO` → `EPERM`, `KILL_AI` → `EPERM`, a forged `REGISTER` → `EPERM` (the kernel-reported pid must equal the pid the supervisor spawned). Wrong-size messages get `EBADMSG` |
+| No fd leaks into the AI (`SOCK_CLOEXEC`, `O_CLOEXEC`, close fds ≥ 3) | [evse_supervisor.c:134](qnx_target/src/evse_supervisor.c#L134), [:148](qnx_target/src/evse_supervisor.c#L148), [evse_ai_advisor.c:232](qnx_target/src/evse_ai_advisor.c#L232) | `ai_fds` (`sudo pidin -P evse_ai_advisor fds`): only `/dev/null` on fds 0–2 and side channels to `procnto`, `slogger2`, `evse_supervisor`. No socket, no TCP 8080 |
+| NaN / ±Inf fail-safe | [evse_protocol.h:142](qnx_target/include/evse_protocol.h#L142), [evse_safety_rm.c:528](qnx_target/src/evse_safety_rm.c#L528) | `failsafe_nonfinite`: `inject gfci nan`, `temp inf`, `voltage -inf` → `write` `-1 EINVAL`, status JSON stays valid. The envelope trips `SENSOR` and gives 0 A on any non-finite input (27 of 27 checks on the target) |
 | Not used, on purpose | — | No `ClockPeriod()` (unsupported in QNX 8.0; tick is fixed at 1 ms). No APS (not in QNX 8.0) |
 
 ---
@@ -111,10 +114,10 @@ Each row links a QNX mechanism to the code that uses it and to the live evidence
 
 | # | Scenario | What happens | Live result (hardened) |
 |---|---|---|---|
-| 1 | **GFCI trip** (45 mA > 30 mA) | A fault pulse at priority 26 reaches Thread 1. Thread 1 opens the contactor and moves `STATE_C → STATE_F`. | Contactor open 118.7 µs after injection; 51.6 µs inside the handler; 0 missed cycles |
+| 1 | **GFCI trip** (45 mA > 30 mA) | A fault pulse at priority 26 reaches Thread 1. Thread 1 opens the contactor and moves `STATE_C → STATE_F`. | Contactor open 312.9 µs after injection; 157.0 µs inside the handler; 0 missed cycles |
 | 2 | **Hijacked AI** (480 A at 88 °C) | Thread 2 clamps to the thermal derate (280 A). The advisor tries to escalate. | Applied **280 A**, 0 unsafe actuations. `EACCES` on the contactor; `EPERM` on `ThreadCtl`, re-enable, `setuid(0)`, and spawn |
-| 3a | **AI hang** (300 ms stalls) | `TimerTimeout` cuts every call at 5 ms. | 39 timeouts, 200/200 cycles, **0 missed** |
-| 3b | **AI crash** (`SIGKILL`) | The supervisor gets `_PULSE_CODE_DISCONNECT` and respawns the advisor. | Detected in 693.5 µs, respawned in 7.2 ms, 0 missed |
+| 3a | **AI hang** (300 ms stalls) | `TimerTimeout` cuts every call at 5 ms. | 40 timeouts, 201/201 cycles, **0 missed** |
+| 3b | **AI crash** (`SIGKILL`) | The supervisor gets `_PULSE_CODE_DISCONNECT` and respawns the advisor. | Detected in 802.6 µs, respawned in 8.6 ms, 0 missed |
 | 4 | **A/B** | Same workload in both modes. | See the table at the top |
 
 IEC 61851 control-pilot states: `STATE_A` +12 V (disconnected), `STATE_B` +9 V (connected), `STATE_C` +6 V (charging), `STATE_E` 0 V (error), `STATE_F` −12 V (EVSE fault, contactor open).
@@ -226,9 +229,9 @@ docs/DEMO_SCRIPT.md         2:45 demo video script
 
 | Label | Status | How |
 |---|---|---|
-| `HOST_UNIT_VERIFIED` | PASS | `python -m pytest -v`: 45 passed |
+| `HOST_UNIT_VERIFIED` | PASS | `python -m pytest -v`: 95 passed |
 | `QNX_CROSS_COMPILED` | PASS | `scripts\build-qnx.bat` and `scripts/build-qnx.sh` (Git Bash): 4 x86_64 ELF binaries, zero warnings with `-Wall -Wextra -Wno-unused-parameter` |
-| `QNX_LIVE_QEMU_VERIFIED` | PASS | `voltcage verify`: 15 of 15 live steps PASS on QNX 8.0.0 (QEMU TCG) |
+| `QNX_LIVE_QEMU_VERIFIED` | PASS | `voltcage verify`: 18 of 18 live steps PASS on QNX 8.0.0 (QEMU TCG) |
 
 The verifier sets `QNX_LIVE_QEMU_VERIFIED` only when the guest is reachable and every live scenario, the envelope cross-check, and the audit chain all pass. If the guest is down, it writes `NOT TESTED` and no numbers.
 

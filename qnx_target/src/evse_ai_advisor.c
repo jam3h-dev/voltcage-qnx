@@ -229,8 +229,16 @@ static void *plain_thread(void *arg)
 
 int main(void)
 {
+    /* Close every inherited fd >= 3 first: nothing from the (root) parent may leak in. */
+    int closed_fds = 0;
+    long max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd < 3 || max_fd > 65536) max_fd = 65536;
+    for (int fd = 3; fd < (int)max_fd; fd++)
+        if (close(fd) == 0) closed_fds++;
+
     log_init();
     if (g_log_ok) slog2c(g_log, 0, SLOG2_INFO, "evse_ai_advisor starting: UNTRUSTED process, dropping privileges");
+    LOGF(SLOG2_INFO, "closed %d inherited fds", closed_fds);
 
     /* Runs at SCHED_FIFO 10 - below the safety loop (25) and the poller (15). */
     struct sched_param sp = { .sched_priority = EVSE_PRIO_AI };

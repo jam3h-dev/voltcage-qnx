@@ -112,3 +112,74 @@ def test_compare_vectors_missing_keys_reported():
     assert E.compare_vectors([{"voltage_v": 1}])
     assert E.compare_vectors(["x"])
     assert not math.isnan(E.current_limit(1.0, 1.0))
+
+
+# ---- boundary tests -------------------------------------------------------
+
+def test_overvolt_boundary_800v():
+    assert E.check_trip(800.0, 0.0, 1e9, 25.0) == "NONE"
+    assert E.check_trip(800.001, 0.0, 1e9, 25.0) == "OVERVOLT"
+
+
+def test_derate_starts_at_85c():
+    assert E.thermal_factor(85.0) == 1.0
+    assert E.thermal_factor(85.001) < 1.0
+    assert E.current_limit(400.0, 85.0) == pytest.approx(400.0)
+    assert E.current_limit(400.0, 85.001) < 400.0
+
+
+def test_clamp_at_exact_400a_limit():
+    # at 800 V, 25 C the limit is exactly I_MAX = 400 A
+    assert E.current_limit(800.0, 25.0) == 400.0
+    assert E.clamp_setpoint(400.0, 800.0, 25.0) == 400.0
+    assert E.clamp_setpoint(400.001, 800.0, 25.0) == 400.0
+
+
+def test_imd_threshold_at_400v():
+    # 100 ohm/V * 400 V = 40 kOhm
+    assert E.check_trip(400.0, 0.0, 39999.999, 25.0) == "IMD"
+    assert E.check_trip(400.0, 0.0, 40000.0, 25.0) == "NONE"
+
+
+# ---- non-finite fail-safe -------------------------------------------------
+
+NON_FINITE = [float("nan"), float("inf"), float("-inf")]
+# sane baseline: v, gfci_ma, imd_ohm, t
+BASE = [400.0, 0.0, 1e9, 25.0]
+
+
+@pytest.mark.parametrize("bad", NON_FINITE, ids=["nan", "inf", "-inf"])
+@pytest.mark.parametrize("idx", range(4), ids=["volts", "gfci", "imd", "temp"])
+def test_check_trip_non_finite_input_is_sensor(idx, bad):
+    args = list(BASE)
+    args[idx] = bad
+    assert E.check_trip(*args) == "SENSOR"
+
+
+def test_check_trip_sensor_wins_over_other_faults():
+    assert E.check_trip(900.0, 99.0, 1.0, float("nan")) == "SENSOR"
+    assert E.check_trip(float("nan"), 99.0, 1.0, 99.0) == "SENSOR"
+
+
+@pytest.mark.parametrize("bad", NON_FINITE, ids=["nan", "inf", "-inf"])
+def test_thermal_factor_non_finite_is_zero(bad):
+    assert E.thermal_factor(bad) == 0.0
+
+
+@pytest.mark.parametrize("bad", NON_FINITE, ids=["nan", "inf", "-inf"])
+def test_current_limit_non_finite_is_zero(bad):
+    assert E.current_limit(bad, 25.0) == 0.0
+    assert E.current_limit(400.0, bad) == 0.0
+    assert E.current_limit(bad, bad) == 0.0
+
+
+@pytest.mark.parametrize("bad", NON_FINITE, ids=["nan", "inf", "-inf"])
+def test_clamp_non_finite_is_zero(bad):
+    assert E.clamp_setpoint(bad, 400.0, 25.0) == 0.0
+    assert E.clamp_setpoint(100.0, bad, 25.0) == 0.0
+    assert E.clamp_setpoint(100.0, 400.0, bad) == 0.0
+
+
+def test_finite_behaviour_unchanged_extremes():
+    assert E.current_limit(5e-324, 25.0) == 400.0  # no overflow error
+    assert E.clamp_setpoint(1e300, 400.0, 25.0) == 400.0

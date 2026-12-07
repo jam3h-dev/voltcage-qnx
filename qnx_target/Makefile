@@ -15,10 +15,10 @@ BUILD    ?= build
 BINS := evse_safety_rm evse_ai_advisor evse_supervisor evse_fault_cli
 HDRS := include/evse_protocol.h include/sha256.h
 
-LIBS_evse_safety_rm  := -lslog2
-LIBS_evse_ai_advisor := -lslog2
-LIBS_evse_supervisor := -lslog2 -lsocket
-LIBS_evse_fault_cli  :=
+LIBS_evse_safety_rm  := -lslog2 -lm
+LIBS_evse_ai_advisor := -lslog2 -lm
+LIBS_evse_supervisor := -lslog2 -lsocket -lm
+LIBS_evse_fault_cli  := -lm
 
 all: $(addprefix $(BUILD)/,$(BINS))
 

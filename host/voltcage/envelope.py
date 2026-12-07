@@ -31,7 +31,9 @@ TOLERANCE = 1e-3
 
 
 def thermal_factor(t: float) -> float:
-    """Linear derate between T_DERATE_C and T_TRIP_C."""
+    """Linear derate between T_DERATE_C and T_TRIP_C. Non-finite t -> 0 (fail safe)."""
+    if not math.isfinite(t):
+        return 0.0
     if t < T_DERATE_C:
         return 1.0
     if t >= T_TRIP_C:
@@ -41,15 +43,25 @@ def thermal_factor(t: float) -> float:
 
 def current_limit(v: float, t: float) -> float:
     """Allowed current in A for pack voltage v and temperature t."""
+    if not (math.isfinite(v) and math.isfinite(t)):
+        return 0.0  # fail safe
     lim = I_MAX
     if v > 0:
-        lim = min(lim, (P_MAX_KW * 1000.0) / v)
+        try:
+            p_lim = (P_MAX_KW * 1000.0) / v
+        except OverflowError:
+            p_lim = math.inf
+        lim = min(lim, p_lim)
     lim *= thermal_factor(t)
-    return max(lim, 0.0)
+    if not math.isfinite(lim) or lim < 0.0:
+        return 0.0
+    return lim
 
 
 def check_trip(v: float, gfci_ma: float, imd_ohm: float, t: float) -> str:
-    """Return first trip reason in priority order, or "NONE"."""
+    """Return first trip reason in priority order, or "NONE". Non-finite input -> "SENSOR"."""
+    if not all(math.isfinite(x) for x in (v, gfci_ma, imd_ohm, t)):
+        return "SENSOR"
     if gfci_ma > GFCI_TRIP_MA:
         return "GFCI"
     imd_v = v if v > 0 else V_MAX
@@ -63,10 +75,13 @@ def check_trip(v: float, gfci_ma: float, imd_ohm: float, t: float) -> str:
 
 
 def clamp_setpoint(req: float, v: float, t: float) -> float:
-    """Clamp a requested current to the envelope. NaN or negative -> 0."""
-    if math.isnan(req) or req < 0:
+    """Clamp a requested current to the envelope. Non-finite or negative -> 0."""
+    if not all(math.isfinite(x) for x in (req, v, t)) or req < 0:
         return 0.0
-    return min(req, current_limit(v, t))
+    lim = current_limit(v, t)
+    if not math.isfinite(lim):
+        return 0.0
+    return min(req, lim)
 
 
 def _num(d: dict[str, Any], key: str) -> float | None:

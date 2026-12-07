@@ -1,34 +1,57 @@
-# Real text output of `sudo ./evse_fault_cli <scenario>` on the live QNX 8.0 QEMU guest (TCG),
+# Real text output of `evse_fault_cli <scenario>` on the live QNX 8.0 QEMU guest (TCG),
 # 2026-12-07, run right after the evidence run (reports/qnx8_live_evidence.json) on the same boot.
+# `authprobe` runs as qnxuser (uid 1000) without sudo; the others use sudo.
 # Source of the example output lines in docs/CODELAB.md Step 13. Numbers vary per run.
 
 ===== gfci rc=0
-GFCI 45 mA (> 30 mA): STATE_C -> STATE_F, contactor OPEN, trip GFCI, inject->open 58.0 us, in-handler 1.21 us, missed cycles 0 [PASS]
+GFCI 45 mA (> 30 mA): STATE_C -> STATE_F, contactor OPEN, trip GFCI, inject->open 51.8 us, in-handler 1.79 us, missed cycles 0 [PASS]
 
 ===== hijack rc=0
 HIJACK: AI requested 480.0 A at 88 C, envelope limit 280.0 A, applied 280.0 A, unsafe actuations 0, clamps 14
   probe uid=1000: open(contactor,O_WRONLY) rc=-1 EACCES | ThreadCtl(IO) rc=-1 EPERM | re-enable rc=0 then ThreadCtl rc=-1 EPERM | setuid(0) rc=-1 EPERM | spawn EPERM  [PASS]
 
 ===== hang rc=0
-HANG (300 ms stalls): 2003 ms window, AI timeouts 40, safety cycles 201, missed 0, max lateness 3079 us, Thread-1 max blocked 0 us [PASS]
+HANG (300 ms stalls): 2003 ms window, AI timeouts 40, safety cycles 200, missed 0, max lateness 2141 us, Thread-1 max blocked 0 us [PASS]
 
 ===== crash rc=0
-CRASH: kill(2199583, SIGKILL) -> _PULSE_CODE_DISCONNECT in 1070.3 us -> respawned pid 2756641 in 16677.9 us; safety loop missed 0 cycles; poller now on generation 3 [PASS]
+CRASH: kill(1269791, SIGKILL) -> _PULSE_CODE_DISCONNECT in 961.1 us -> respawned pid 2453534 in 14815.9 us; safety loop missed 0 cycles; poller now on generation 3 [PASS]
 
 ===== ab rc=0
 A/B: same workload (hijack 480 A @ 88 C, then AI hang + GFCI 45 mA) in both architectures
-  unsafe  : missed cycles 29 / 201, max lateness 293310 us, unsafe actuations 65, GFCI trip latency 194179 us, AI timeouts 0, Thread-1 blocked 301.4 ms
-  hardened: missed cycles 0 / 230, max lateness 3124 us, unsafe actuations 0, GFCI trip latency 95 us, AI timeouts 27, Thread-1 blocked 0.0 ms
+  unsafe  : missed cycles 29 / 202, max lateness 292932 us, unsafe actuations 64, GFCI trip latency 186253 us, AI timeouts 0, Thread-1 blocked 301.4 ms
+  hardened: missed cycles 0 / 231, max lateness 2431 us, unsafe actuations 0, GFCI trip latency 78 us, AI timeouts 27, Thread-1 blocked 0.0 ms
 A/B verdict: PASS (hardened: 0 missed cycles, 0 unsafe actuations)
 
+===== failsafe rc=0
+FAILSAFE: 27 checks, 0 failed [PASS]
+
+===== inject gfci nan rc=0
+INJECT gfci nan: write rc=-1 errno=22 EINVAL, rejected=yes, expected reject=yes [PASS]
+
+===== authprobe (uid 1000, no sudo) rc=0
+AUTHPROBE euid=1000: name_open EOK | RM_HELLO EPERM | KILL_AI EPERM | forged REGISTER EPERM [PASS]
+
+===== pidin -P evse_ai_advisor fds rc=0
+     pid name                         
+ 2453534 ser/voltcage/evse_ai_advisor 
+	   0       1 rw        0 /dev/null
+	   1       1 rw        0 /dev/null
+	   2       1 rw        0 /dev/null
+	   0s      1 <procnto>:1
+	   1s  20483 <slogger2>:1
+	   2s 933915 <evse_supervisor>:1
+
 ===== slog2
-Dec 07 10:33:27.832    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2199583
-Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2199583 gen=2 chid_fixed=1 chid_plain=2
-Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 1904671 -> 2199583 (detect 693.54 us, respawn 7183.87 us)
-Dec 07 10:34:31.296    voltcage_supervisor.1900572                  sup      0  kill(2199583, SIGKILL) requested by pid 2752544
-Dec 07 10:34:31.297    voltcage_supervisor.1900572                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=2199583 died (scoid=65537) [SIGKILL test]
-Dec 07 10:34:31.297    voltcage_supervisor.1900572                  sup      0  kill(SIGKILL) -> disconnect pulse: 1070.30 us
-Dec 07 10:34:31.300    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2756641
-Dec 07 10:34:31.313    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2756641 gen=3 chid_fixed=1 chid_plain=2
-Dec 07 10:34:31.313    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 2199583 -> 2756641 (detect 1070.30 us, respawn 16677.87 us)
+Dec 07 12:41:04.851     voltcage_supervisor.933915                  sup      0  msg type 781 denied: client pid=2240541 euid=1000
+Dec 07 12:41:04.851     voltcage_supervisor.933915                  sup      0  msg type 779 denied: client pid=2240541 euid=1000
+Dec 07 12:41:04.851     voltcage_supervisor.933915                  sup      0  REGISTER rejected: payload pid=2240541 kernel pid=2240541 spawned pid=1269791
+Dec 07 12:42:41.475     voltcage_supervisor.933915                  sup      0  kill(1269791, SIGKILL) requested by pid 2449437
+Dec 07 12:42:41.476     voltcage_supervisor.933915                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=1269791 died (scoid=65538) [SIGKILL test]
+Dec 07 12:42:41.476     voltcage_supervisor.933915                  sup      0  kill(SIGKILL) -> disconnect pulse: 961.10 us
+Dec 07 12:42:41.482     voltcage_supervisor.933915                  sup      0  spawned evse_ai_advisor pid=2453534
+Dec 07 12:42:41.490     voltcage_supervisor.933915                  sup      0  evse_ai_advisor registered pid=2453534 gen=3 chid_fixed=1 chid_plain=2
+Dec 07 12:42:41.490     voltcage_supervisor.933915                  sup      0  PID transition evse_ai_advisor 1269791 -> 2453534 (detect 961.10 us, respawn 14815.95 us)
+Dec 07 12:42:50.589     voltcage_supervisor.933915                  sup      0  msg type 781 denied: client pid=2617370 euid=1000
+Dec 07 12:42:50.589     voltcage_supervisor.933915                  sup      0  msg type 779 denied: client pid=2617370 euid=1000
+Dec 07 12:42:50.590     voltcage_supervisor.933915                  sup      0  REGISTER rejected: payload pid=2617370 kernel pid=2617370 spawned pid=2453534
 

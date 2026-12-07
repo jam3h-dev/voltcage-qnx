@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .bridge import REPO_ROOT, QnxBridge
+from .bridge import REPO_ROOT, BridgeError, QnxBridge
 
 DEFAULT_SDP_WIN = "C:/qnx800"  # documented default, used only if it exists
 
@@ -166,7 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "setup-key":
         b = QnxBridge(REPO_ROOT)
-        print(f"ssh key {b.setup_key()}: {b.key}")
+        try:
+            print(f"ssh key {b.setup_key()}: {b.key}")
+        except BridgeError as e:
+            print(f"setup-key failed: {e}", file=sys.stderr)
+            return 1
         return 0
     return cmd_verify(args) if args.cmd == "verify" else cmd_cockpit(args)
 

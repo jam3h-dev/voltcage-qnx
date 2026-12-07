@@ -6,6 +6,7 @@ Never invents numbers: if the target is unreachable the UI shows OFFLINE.
 from __future__ import annotations
 
 import json
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -166,7 +167,7 @@ function run(name,btn){
   var all=document.querySelectorAll("button");
   for(var i=0;i<all.length;i++){all[i].disabled=true;}
   set("result","Running "+name+" ...");
-  fetch("/api/scenario/"+encodeURIComponent(name),{method:"POST"})
+  fetch("/api/scenario/"+encodeURIComponent(name),{method:"POST",headers:{"X-VoltCage":"1"}})
    .then(function(r){return r.json();})
    .then(function(j){set("result",JSON.stringify(j,null,2));})
    .catch(function(e){set("result","Request failed: "+e);})
@@ -189,6 +190,10 @@ class CockpitServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     bridge: Any = None
+
+    def __init__(self, *a: Any, **kw: Any) -> None:
+        super().__init__(*a, **kw)
+        self.scenario_lock = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -239,14 +244,40 @@ class Handler(BaseHTTPRequestHandler):
             self._json(405 if path in ("/", "/api/telemetry", "/api/health") else 404,
                        {"error": "not allowed"})
             return
+        if not self._csrf_ok():
+            return
         name = path[len("/api/scenario/"):]
         if name not in SCENARIOS:
             self._json(400, {"error": "unknown scenario", "allowed": sorted(SCENARIOS)})
             return
+        if not self.server.scenario_lock.acquire(blocking=False):
+            self._json(409, {"error": "another scenario is running"})
+            return
         try:
-            self._json(200, self.server.bridge.run_cli([name]))
+            result = self.server.bridge.run_cli([name])
         except Exception as exc:  # noqa: BLE001
             self._json(502, {"error": f"{type(exc).__name__}: {exc}"})
+            return
+        finally:
+            self.server.scenario_lock.release()
+        self._json(200, result)
+
+    def _csrf_ok(self) -> bool:
+        """POST guard: custom header, same-origin Origin and Sec-Fetch-Site. Replies 403 on failure."""
+        port = self.server.server_address[1]
+        allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+        origin = self.headers.get("Origin")
+        site = self.headers.get("Sec-Fetch-Site")
+        if self.headers.get("X-VoltCage") != "1":
+            why = "missing X-VoltCage header"
+        elif origin is not None and origin not in allowed:
+            why = "bad Origin"
+        elif site is not None and site not in ("same-origin", "none"):
+            why = "bad Sec-Fetch-Site"
+        else:
+            return True
+        self._json(403, {"error": f"forbidden: {why}"})
+        return False
 
     def _other(self) -> None:
         self._json(405, {"error": "method not allowed"})
