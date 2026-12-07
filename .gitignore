@@ -1,0 +1,35 @@
+# Compiled QNX binaries and objects
+qnx_target/build/
+*.o
+*.a
+*.so
+*.elf
+
+# QEMU disk images / snapshots (never commit the QNX Quick Start image)
+*.vmdk
+*.qcow2
+*.img
+*.part
+disk-qemu
+qemu-image/
+
+# Local runtime state: QEMU pid/logs, generated SSH test key
+.run/
+
+# Machine-specific environment discovery and secrets
+env-check.json
+.env
+.env.*
+
+# Temp logs
+*.log
+*.tmp
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/

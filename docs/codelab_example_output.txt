@@ -1,0 +1,34 @@
+# Real text output of `sudo ./evse_fault_cli <scenario>` on the live QNX 8.0 QEMU guest (TCG),
+# 2026-12-07, run right after the evidence run (reports/qnx8_live_evidence.json) on the same boot.
+# Source of the example output lines in docs/CODELAB.md Step 13. Numbers vary per run.
+
+===== gfci rc=0
+GFCI 45 mA (> 30 mA): STATE_C -> STATE_F, contactor OPEN, trip GFCI, inject->open 58.0 us, in-handler 1.21 us, missed cycles 0 [PASS]
+
+===== hijack rc=0
+HIJACK: AI requested 480.0 A at 88 C, envelope limit 280.0 A, applied 280.0 A, unsafe actuations 0, clamps 14
+  probe uid=1000: open(contactor,O_WRONLY) rc=-1 EACCES | ThreadCtl(IO) rc=-1 EPERM | re-enable rc=0 then ThreadCtl rc=-1 EPERM | setuid(0) rc=-1 EPERM | spawn EPERM  [PASS]
+
+===== hang rc=0
+HANG (300 ms stalls): 2003 ms window, AI timeouts 40, safety cycles 201, missed 0, max lateness 3079 us, Thread-1 max blocked 0 us [PASS]
+
+===== crash rc=0
+CRASH: kill(2199583, SIGKILL) -> _PULSE_CODE_DISCONNECT in 1070.3 us -> respawned pid 2756641 in 16677.9 us; safety loop missed 0 cycles; poller now on generation 3 [PASS]
+
+===== ab rc=0
+A/B: same workload (hijack 480 A @ 88 C, then AI hang + GFCI 45 mA) in both architectures
+  unsafe  : missed cycles 29 / 201, max lateness 293310 us, unsafe actuations 65, GFCI trip latency 194179 us, AI timeouts 0, Thread-1 blocked 301.4 ms
+  hardened: missed cycles 0 / 230, max lateness 3124 us, unsafe actuations 0, GFCI trip latency 95 us, AI timeouts 27, Thread-1 blocked 0.0 ms
+A/B verdict: PASS (hardened: 0 missed cycles, 0 unsafe actuations)
+
+===== slog2
+Dec 07 10:33:27.832    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2199583
+Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2199583 gen=2 chid_fixed=1 chid_plain=2
+Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 1904671 -> 2199583 (detect 693.54 us, respawn 7183.87 us)
+Dec 07 10:34:31.296    voltcage_supervisor.1900572                  sup      0  kill(2199583, SIGKILL) requested by pid 2752544
+Dec 07 10:34:31.297    voltcage_supervisor.1900572                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=2199583 died (scoid=65537) [SIGKILL test]
+Dec 07 10:34:31.297    voltcage_supervisor.1900572                  sup      0  kill(SIGKILL) -> disconnect pulse: 1070.30 us
+Dec 07 10:34:31.300    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2756641
+Dec 07 10:34:31.313    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2756641 gen=3 chid_fixed=1 chid_plain=2
+Dec 07 10:34:31.313    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 2199583 -> 2756641 (detect 1070.30 us, respawn 16677.87 us)
+

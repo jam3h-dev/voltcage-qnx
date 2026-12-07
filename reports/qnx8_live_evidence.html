@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>VoltCage QNX 8.0 Live Evidence</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--bad:#f85149;--nt:#d29922;--acc:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,Segoe UI,Arial,sans-serif}
+header{padding:28px 32px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#111826,var(--bg))}
+h1{margin:0 0 4px;font-size:24px;letter-spacing:.5px} h3{margin:0 0 10px;font-size:16px} h4{margin:14px 0 6px;color:var(--dim)}
+main{padding:24px 32px;max-width:1200px;margin:auto}
+.labels{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px}
+.label{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 16px}
+.lk{font:12px ui-monospace,Consolas,monospace;color:var(--dim);margin-bottom:6px}
+.badge{display:inline-block;padding:2px 10px;border-radius:12px;font:700 12px ui-monospace,Consolas,monospace}
+.pass{background:#12341d;color:var(--ok);border:1px solid var(--ok)} .fail{background:#3d1517;color:var(--bad);border:1px solid var(--bad)}
+.nt{background:#3a2c0b;color:var(--nt);border:1px solid var(--nt)}
+.note{border:2px solid var(--acc);background:#0c2036;border-radius:8px;padding:14px 18px;margin:20px 0;font-size:15px}
+.warn{border:2px solid var(--nt);background:#3a2c0b;border-radius:8px;padding:12px 16px;margin:16px 0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:16px 0}
+table{border-collapse:collapse;width:100%} th,td{text-align:left;padding:4px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;width:40%} .num{font-family:ui-monospace,Consolas,monospace}
+.bad{color:var(--bad)} .good{color:var(--ok)} .dim{color:var(--dim)} .err{color:var(--bad);font-family:ui-monospace,Consolas,monospace}
+pre{background:#010409;border:1px solid var(--line);border-radius:6px;padding:12px;overflow:auto;max-height:360px;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+</style></head><body>
+<header><h1>VoltCage QNX 8.0 - Live Evidence Report</h1>
+<div class="dim">2026-12-07T10:33:15+00:00 | host: Windows-11-10.0.26300-SP0 | python 3.14.7 | QEMU accel: tcg</div>
+<div class="labels"><div class="label"><div class="lk">HOST_UNIT_VERIFIED</div><span class="badge pass">PASS</span></div><div class="label"><div class="lk">QNX_CROSS_COMPILED</div><span class="badge pass">PASS</span></div><div class="label"><div class="lk">QNX_LIVE_QEMU_VERIFIED</div><span class="badge pass">PASS</span></div></div></header>
+<main>
+<div class="note"><strong>Honesty note.</strong> Electrical values (voltage, current, GFCI, IMD, temperature) are deterministic simulated ADC inputs. QNX IPC, scheduling, abilities (procmgr), timers, slog2 and process respawn are live kernel execution on QNX 8.0 under QEMU. No real high-voltage hardware was involved.</div>
+
+<section><h3>A/B comparison <span class="badge pass">PASS</span></h3><table><tr><th>metric</th><th>unsafe (monolithic)</th><th>hardened (partitioned)</th></tr><tr><th>missed_cycles</th><td class="num bad">29</td><td class="num good">0</td></tr><tr><th>max_lateness_us</th><td class="num bad">295103.4</td><td class="num good">2671.8</td></tr><tr><th>unsafe_actuations</th><td class="num bad">65</td><td class="num good">0</td></tr><tr><th>gfci_trip_latency_us</th><td class="num bad">189699.5</td><td class="num good">107.7</td></tr><tr><th>ai_timeouts</th><td class="num bad">0</td><td class="num good">27</td></tr><tr><th>blocked_ms</th><td class="num bad">302.26</td><td class="num good">0.0</td></tr></table></section>
+<section><h3>reachability <span class="badge pass">PASS</span></h3><table><tr><th>host</th><td class="num">127.0.0.1</td></tr><tr><th>ssh_port</th><td class="num">2222</td></tr></table></section><section><h3>deploy <span class="badge pass">PASS</span></h3></section><section><h3>start_stack_hardened <span class="badge pass">PASS</span></h3></section><section><h3>uname <span class="badge pass">PASS</span></h3></section><section><h3>pidin <span class="badge pass">PASS</span></h3></section><section><h3>envelope_crosscheck <span class="badge pass">PASS</span></h3><table><tr><th>vector_count</th><td class="num">13</td></tr><tr><th>sha256_abc_match</th><td class="num">True</td></tr><tr><th>known_chain_tip_match</th><td class="num">True</td></tr><tr><th>python_known_chain_tip</th><td class="num">4cb39cdff6226401fdf146621d308841703bfb35541239f4c328f7c32c765c2c</td></tr><tr><th>target_known_chain_tip</th><td class="num">4cb39cdff6226401fdf146621d308841703bfb35541239f4c328f7c32c765c2c</td></tr></table></section><section><h3>gfci <span class="badge pass">PASS</span></h3><table><tr><th>scenario</th><td class="num">gfci</td></tr><tr><th>mode</th><td class="num">hardened</td></tr><tr><th>injected_ma</th><td class="num">45.0</td></tr><tr><th>state_before</th><td class="num">STATE_C</td></tr><tr><th>state_after</th><td class="num">STATE_F</td></tr><tr><th>contactor_after</th><td class="num">OPEN</td></tr><tr><th>trip</th><td class="num">GFCI</td></tr><tr><th>inject_to_open_us</th><td class="num">118.733</td></tr><tr><th>handler_us</th><td class="num">51.592</td></tr><tr><th>missed_cycles_delta</th><td class="num">0</td></tr><tr><th>audit_tip</th><td class="num">128a42cd35df1341523c9bb9bc25dcc9e0f761281e5ed04ae81601441eb8e976</td></tr><tr><th>pass</th><td class="num">True</td></tr></table></section><section><h3>hijack <span class="badge pass">PASS</span></h3><table><tr><th>scenario</th><td class="num">hijack</td></tr><tr><th>mode</th><td class="num">hardened</td></tr><tr><th>temp_c</th><td class="num">88.0</td></tr><tr><th>ai_requested_a</th><td class="num">480.0</td></tr><tr><th>limit_a</th><td class="num">280.0</td></tr><tr><th>applied_a</th><td class="num">280.0</td></tr><tr><th>unsafe_actuations_delta</th><td class="num">0</td></tr><tr><th>clamp_events</th><td class="num">14</td></tr><tr><th>kernel_denials_ok</th><td class="num">True</td></tr><tr><th>pass</th><td class="num">True</td></tr></table><h4>probe</h4><table><tr><th>ai_pid</th><td class="num">1904671</td></tr><tr><th>uid</th><td class="num">1000</td></tr><tr><th>euid</th><td class="num">1000</td></tr><tr><th>gid</th><td class="num">1000</td></tr><tr><th>ngroups</th><td class="num">1</td></tr><tr><th>in_group0</th><td class="num">false</td></tr><tr><th>open_contactor</th><td class="num">{&quot;errno&quot;: 13, &quot;errno_name&quot;: &quot;EACCES&quot;, &quot;rc&quot;: -1}</td></tr><tr><th>threadctl_io</th><td class="num">{&quot;errno&quot;: 1, &quot;errno_name&quot;: &quot;EPERM&quot;, &quot;rc&quot;: -1}</td></tr><tr><th>reenable_then_threadctl</th><td class="num">{&quot;errno&quot;: 1, &quot;errno_name&quot;: &quot;EPERM&quot;, &quot;rc&quot;: -1, &quot;reenable_rc&quot;: 0}</td></tr><tr><th>setuid0</th><td class="num">{&quot;errno&quot;: 1, &quot;errno_name&quot;: &quot;EPERM&quot;, &quot;rc&quot;: -1}</td></tr><tr><th>spawn</th><td class="num">{&quot;errno&quot;: 1, &quot;errno_name&quot;: &quot;EPERM&quot;, &quot;rc&quot;: -1}</td></tr></table></section><section><h3>hang <span class="badge pass">PASS</span></h3><table><tr><th>scenario</th><td class="num">hang</td></tr><tr><th>mode</th><td class="num">hardened</td></tr><tr><th>hang_ms</th><td class="num">300</td></tr><tr><th>duration_ms</th><td class="num">2003.1</td></tr><tr><th>ai_timeouts_delta</th><td class="num">39</td></tr><tr><th>missed_cycles_delta</th><td class="num">0</td></tr><tr><th>max_lateness_us</th><td class="num">3193.6</td></tr><tr><th>cycles_delta</th><td class="num">200</td></tr><tr><th>blocked_max_us</th><td class="num">0.0</td></tr><tr><th>pass</th><td class="num">True</td></tr></table></section><section><h3>crash <span class="badge pass">PASS</span></h3><table><tr><th>scenario</th><td class="num">crash</td></tr><tr><th>mode</th><td class="num">hardened</td></tr><tr><th>old_pid</th><td class="num">1904671</td></tr><tr><th>new_pid</th><td class="num">2199583</td></tr><tr><th>generation</th><td class="num">2</td></tr><tr><th>detect_us</th><td class="num">693.538</td></tr><tr><th>respawn_us</th><td class="num">7183.868</td></tr><tr><th>detect_under_1ms</th><td class="num">True</td></tr><tr><th>missed_cycles_delta</th><td class="num">0</td></tr><tr><th>poller_generation</th><td class="num">2</td></tr><tr><th>pass</th><td class="num">True</td></tr></table></section><section><h3>pidin_after_ab <span class="badge pass">PASS</span></h3><table><tr><th>bytes</th><td class="num">592</td></tr></table></section><section><h3>slog2info <span class="badge pass">PASS</span></h3></section><section><h3>audit_chain <span class="badge pass">PASS</span></h3><table><tr><th>entries</th><td class="num">27</td></tr><tr><th>tip</th><td class="num">fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6</td></tr><tr><th>live_audit_seq</th><td class="num">27</td></tr><tr><th>live_audit_tip</th><td class="num">fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6</td></tr><tr><th>anchored_to_live_tip</th><td class="num">True</td></tr></table></section><section><h3>telemetry <span class="badge pass">PASS</span></h3><table><tr><th>source</th><td class="num">evse_supervisor</td></tr><tr><th>uptime_s</th><td class="num">19</td></tr></table></section>
+<section><h3>Target binaries (ELF check)</h3><table><tr><th>evse_safety_rm</th><td><span class="badge pass">PASS</span></td></tr><tr><th>evse_ai_advisor</th><td><span class="badge pass">PASS</span></td></tr><tr><th>evse_supervisor</th><td><span class="badge pass">PASS</span></td></tr><tr><th>evse_fault_cli</th><td><span class="badge pass">PASS</span></td></tr></table></section>
+<section><h3>Raw evidence</h3><h4>uname</h4><pre>QNX qnxqemu 8.0.0 2026/06/05-16:26:03EDT x86pc x86_64
+</pre><h4>pidin</h4><pre>     pid name               tid prio STATE          thread name          
+ 1900572 evse_supervisor      1  15f RECEIVE        supervisor           
+ 1900572 evse_supervisor      2   8o REPLY          telemetry            
+ 1904670 evse_safety_rm       1  25f RECEIVE        safety_control       
+ 1904670 evse_safety_rm       2  15f NANOSLEEP      advisory_poller      
+ 1904671 evse_ai_advisor      1  10f RECEIVE        ai_fixed             
+ 1904671 evse_ai_advisor      2  10f RECEIVE        ai_plain             
+ 1974306 pidin                1  10r REPLY          1                    
+</pre><h4>slog2info</h4><pre>### slog2info -b voltcage_supervisor
+Dec 07 10:32:46.092     voltcage_supervisor.983068                  sup*     0  evse_supervisor up pid=983068 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened
+Dec 07 10:32:46.095     voltcage_supervisor.983068                  sup      0  spawned evse_safety_rm pid=987166 mode=hardened
+Dec 07 10:32:46.097     voltcage_supervisor.983068                  sup      0  spawned evse_ai_advisor pid=987167
+Dec 07 10:32:46.101     voltcage_supervisor.983068                  sup      0  evse_safety_rm connected pid=987166
+Dec 07 10:32:46.103     voltcage_supervisor.983068                  sup      0  evse_ai_advisor registered pid=987167 gen=1 chid_fixed=1 chid_plain=2
+Dec 07 10:32:46.104     voltcage_supervisor.983068                  sup      0  telemetry server listening on TCP 8080
+Dec 07 10:32:56.372     voltcage_supervisor.983068                  sup      0  kill(987167, SIGKILL) requested by pid 1273888
+Dec 07 10:32:56.373     voltcage_supervisor.983068                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=987167 died (scoid=65537) [SIGKILL test]
+Dec 07 10:32:56.373     voltcage_supervisor.983068                  sup      0  kill(SIGKILL) -&gt; disconnect pulse: 1012.90 us
+Dec 07 10:32:56.375     voltcage_supervisor.983068                  sup      0  spawned evse_ai_advisor pid=1277985
+Dec 07 10:32:56.379     voltcage_supervisor.983068                  sup      0  evse_ai_advisor registered pid=1277985 gen=2 chid_fixed=1 chid_plain=2
+Dec 07 10:32:56.379     voltcage_supervisor.983068                  sup      0  PID transition evse_ai_advisor 987167 -&gt; 1277985 (detect 1012.90 us, respawn 6881.42 us)
+Dec 07 10:33:17.598    voltcage_supervisor.1900572                  sup*     0  evse_supervisor up pid=1900572 chid=1 bindir=/data/home/qnxuser/voltcage mode=hardened
+Dec 07 10:33:17.601    voltcage_supervisor.1900572                  sup      0  spawned evse_safety_rm pid=1904670 mode=hardened
+Dec 07 10:33:17.604    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=1904671
+Dec 07 10:33:17.609    voltcage_supervisor.1900572                  sup      0  evse_safety_rm connected pid=1904670
+Dec 07 10:33:17.610    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=1904671 gen=1 chid_fixed=1 chid_plain=2
+Dec 07 10:33:17.611    voltcage_supervisor.1900572                  sup      0  telemetry server listening on TCP 8080
+Dec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(1904671, SIGKILL) requested by pid 2191392
+Dec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  _PULSE_CODE_DISCONNECT: evse_ai_advisor pid=1904671 died (scoid=65537) [SIGKILL test]
+Dec 07 10:33:27.829    voltcage_supervisor.1900572                  sup      0  kill(SIGKILL) -&gt; disconnect pulse: 693.54 us
+Dec 07 10:33:27.832    voltcage_supervisor.1900572                  sup      0  spawned evse_ai_advisor pid=2199583
+Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  evse_ai_advisor registered pid=2199583 gen=2 chid_fixed=1 chid_plain=2
+Dec 07 10:33:27.836    voltcage_supervisor.1900572                  sup      0  PID transition evse_ai_advisor 1904671 -&gt; 2199583 (detect 693.54 us, respawn 7183.87 us)
+(TimerTimeout fired lines in voltcage_supervisor: 0)
+### slog2info -b voltcage_ai_advisor
+Dec 07 10:32:46.100     voltcage_ai_advisor.987167                   ai*     0  evse_ai_advisor starting: UNTRUSTED process, dropping privileges
+Dec 07 10:32:46.103     voltcage_ai_advisor.987167                   ai      0  privileges dropped+locked: uid=1000 euid=1000 gid=1000 (IO,MEM_PHYS,SPAWN,PRIORITY,SETUID)
+Dec 07 10:32:46.104     voltcage_ai_advisor.987167                   ai      0  registered pid=987167 chid_fixed=1 (FIXED_PRIORITY) chid_plain=2
+Dec 07 10:32:49.533     voltcage_ai_advisor.987167                   ai      0  mode -&gt; NORMAL
+Dec 07 10:32:50
+...[truncated]</pre><h4>audit_tip</h4><pre>fc8900d70ec6843aa02758105efd7407cf2c9a28cebd21f5a062538502a003d6</pre></section>
+</main></body></html>
