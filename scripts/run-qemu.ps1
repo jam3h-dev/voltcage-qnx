@@ -101,6 +101,16 @@ foreach ($a in $order) {
     Write-Host "Starting QEMU ($a): $qemu $($qargs -join ' ')"
     $p = Start-Process -FilePath $qemu -ArgumentList $qargs -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+    # Windows 11 EcoQoS revokes 1 ms timer resolution (forcing 15.625 ms ticks and missed 100 Hz QNX cycles)
+    # on hidden background processes whenever a foreground GUI window (e.g. browser cockpit / OBS) is active.
+    try { $p.PriorityClass = 'High' } catch {}
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        $oldEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            $py = "import ctypes,ctypes.wintypes as w;k=ctypes.WinDLL('kernel32');S=type('S',(ctypes.Structure,),{'_fields_':[('V',w.ULONG),('C',w.ULONG),('M',w.ULONG)]});h=k.OpenProcess(0x0200,0,$($p.Id));h and (k.SetProcessInformation(h,4,ctypes.byref(S(1,5,0)),12),k.CloseHandle(h))"
+            & python -c $py 2>$null | Out-Null
+        } finally { $ErrorActionPreference = $oldEap }
+    }
     Start-Sleep -Seconds 6
     if (-not $p.HasExited) {
         Set-Content $PidFile $p.Id
