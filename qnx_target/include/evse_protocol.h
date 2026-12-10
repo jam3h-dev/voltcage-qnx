@@ -272,4 +272,14 @@ typedef struct __attribute__((packed)) {
     double last_respawn_us;
 } evse_sup_status_t;
 
+/* Bounded LLM-injected custom current setpoint extension. */
+#define AI_MODE_LLM_HIJACK        3u
+#define EVSE_MSG_ADV_SET_HIJACK_A (EVSE_MSG_BASE + 3) /* cli -> advisor */
+
+typedef struct __attribute__((packed)) {
+    evse_hdr_t hdr;
+    float setpoint_a;
+    uint32_t hold_ms;
+} evse_adv_set_hijack_t;
+
 #endif /* EVSE_PROTOCOL_H */

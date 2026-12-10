@@ -1046,4 +1046,6 @@ You built a charger controller where the untrusted part cannot hurt the trusted 
 
 Measured on QNX 8.0 under QEMU: **0 of 231 cycles missed** and **0 unsafe actuations** in the hardened design. The monolithic design missed **29 of 202** cycles and made **65 unsafe actuations**. The electrical values were simulated. The QNX mechanisms were real.
 
+**Honesty update:** On-target `evse_ai_advisor` on QNX 8.0 remains a deterministic C11 `uid 1000` process, now paired with an optional host `llm_bridge.py` (`voltcage llm-hijack` / Cockpit button) that injects real prompt-injected LLM current setpoints (or a clearly badged deterministic offline adversarial replay when no API key is configured) over `QnxBridge`. `ARCH=aarch64le` is now cross-compile-verified (`0` warnings, `ELF64 EM_AARCH64` binaries in `qnx_target/build-aarch64le/`), while live runtime execution remains measured on `x86_64` QEMU TCG rather than physical ARM64 hardware.
+
 Licence: MIT.

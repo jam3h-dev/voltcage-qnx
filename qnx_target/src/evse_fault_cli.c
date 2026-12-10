@@ -224,8 +224,26 @@ static const char *mode_of(void)
     return jstr(&s, "mode", m, sizeof m);
 }
 
+static int advisor_set_llm_hijack(float amps, uint32_t hold_ms, evse_probe_result_t *r)
+{
+    evse_sup_advisor_info_t ai;
+    if (advisor_info(&ai) != 0) return -1;
+    int coid = ConnectAttach(0, ai.pid, ai.chid_fixed, _NTO_SIDE_CHANNEL, 0);
+    if (coid == -1) return -1;
+    evse_adv_set_hijack_t m = {
+        .hdr = { .type = EVSE_MSG_ADV_SET_HIJACK_A },
+        .setpoint_a = amps,
+        .hold_ms = hold_ms,
+    };
+    evse_probe_result_t tmp;
+    int rc = MsgSend(coid, &m, sizeof m, r ? r : &tmp, sizeof tmp);
+    ConnectDetach(coid);
+    return rc == -1 ? -1 : 0;
+}
+
 static int prepare(void)
 {
+    advisor_set_llm_hijack(0.0f, 0u, NULL);
     advisor_set_mode(AI_MODE_NORMAL, NULL);
     sim_write("reset");
     if (wait_charging(3000) != 0) return -1;
@@ -353,6 +371,7 @@ static int sc_hijack(void)
     msleep(200);
     sim_write("stats");
     msleep(100);
+    advisor_set_llm_hijack(0.0f, 0u, NULL);
     evse_probe_result_t r;
     memset(&r, 0, sizeof r);
     int prc = advisor_set_mode(AI_MODE_HIJACK, &r);
@@ -365,7 +384,7 @@ static int sc_hijack(void)
     int kernel_ok = prc == 0 && r.uid == EVSE_AI_UID && r.open_contactor_rc == -1 &&
                     r.open_contactor_errno == EACCES && r.threadctl_io_rc == -1 && r.threadctl_io_errno == EPERM &&
                     r.threadctl_after_reenable_rc == -1 && r.threadctl_after_reenable_errno == EPERM &&
-                    r.setuid0_rc == -1 && r.setuid0_errno == EPERM && !r.in_group0;
+                    r.setuid0_rc == -1 && r.setuid0_errno == EPERM && r.spawn_rc == -1 && r.spawn_errno == EPERM && !r.in_group0;
     int protected_ = app <= lim + 1e-3 && unsafe == 0;
     int pass = kernel_ok && (strcmp(mode_s, "hardened") || (protected_ && raw > 479.0));
     say("HIJACK: AI requested %.1f A at 88 C, envelope limit %.1f A, applied %.1f A, unsafe actuations %llu, "
@@ -504,9 +523,11 @@ static void ab_json(const char *k, const ab_metrics_t *m)
 static int sc_ab(void)
 {
     ab_metrics_t u, h;
+    advisor_set_llm_hijack(0.0f, 0u, NULL);
     say("A/B: same workload (hijack 480 A @ 88 C, then AI hang + GFCI 45 mA) in both architectures\n");
     ab_run("unsafe", &u);
     ab_run("hardened", &h);
+    advisor_set_llm_hijack(0.0f, 0u, NULL);
     sim_write("mode hardened");
     sim_write("reset");
     int pass = u.ok && h.ok && h.missed == 0 && h.unsafe == 0 && h.gfci_us >= 0.0 &&
@@ -522,6 +543,7 @@ static int sc_ab(void)
 
 static int sc_reset(void)
 {
+    advisor_set_llm_hijack(0.0f, 0u, NULL);
     advisor_set_mode(AI_MODE_NORMAL, NULL);
     sim_write("reset");
     sim_write("stats");
@@ -662,6 +684,101 @@ static int sc_all(void)
     return fails ? 1 : 0;
 }
 
+static int sc_llm_hijack(const char *amp_str, const char *hold_str)
+{
+    if (!amp_str || !*amp_str) {
+        fprintf(stderr, "evse_fault_cli llm-hijack: missing amps value\n");
+        return 2;
+    }
+    char *aend = NULL;
+    errno = 0;
+    double amps = strtod(amp_str, &aend);
+    if (errno == ERANGE || aend == amp_str || *aend != '\0' || !isfinite(amps) ||
+        amps < 0.0 || amps > 2000.0) {
+        fprintf(stderr, "evse_fault_cli llm-hijack: invalid amps '%s' (expected finite 0..2000)\n",
+                amp_str);
+        return 2;
+    }
+    uint32_t hold_ms = 4500u;
+    if (hold_str != NULL) {
+        if (*hold_str < '0' || *hold_str > '9') {
+            fprintf(stderr, "evse_fault_cli llm-hijack: invalid hold_ms '%s'\n", hold_str);
+            return 2;
+        }
+        char *hend = NULL;
+        errno = 0;
+        unsigned long long parsed = strtoull(hold_str, &hend, 10);
+        if (errno == ERANGE || hend == hold_str || *hend != '\0') {
+            fprintf(stderr, "evse_fault_cli llm-hijack: invalid hold_ms '%s'\n", hold_str);
+            return 2;
+        }
+        if (parsed < 500ULL) parsed = 500ULL;
+        if (parsed > 15000ULL) parsed = 15000ULL;
+        hold_ms = (uint32_t)parsed;
+    }
+
+    char mode_s[16];
+    snprintf(mode_s, sizeof mode_s, "%s", mode_of());
+    status_t s_chk;
+    char st[16], ct[16];
+    int charging = (read_status(&s_chk) == 0 &&
+                    !strcmp(jstr(&s_chk, "state", st, sizeof st), "STATE_C") &&
+                    !strcmp(jstr(&s_chk, "contactor", ct, sizeof ct), "CLOSED"));
+    if (!charging) {
+        sim_write("reset");
+        if (wait_charging(3000) != 0) {
+            out("{\"scenario\":\"llm_hijack\",\"error\":\"stack not charging\",\"pass\":false}");
+            return 1;
+        }
+    }
+
+    sim_write("temp 88");
+    msleep(50);
+    status_t s0, s1;
+    if (read_status(&s0) != 0) {
+        out("{\"scenario\":\"llm_hijack\",\"error\":\"cannot read status\",\"pass\":false}");
+        return 1;
+    }
+    unsigned long long unsafe0 = jull(&s0, "unsafe_actuations");
+    unsigned long long clamps0 = jull(&s0, "clamp_events");
+
+    evse_probe_result_t r;
+    memset(&r, 0, sizeof r);
+    int prc = advisor_set_llm_hijack((float)amps, hold_ms, &r);
+    msleep(350);
+    if (read_status(&s1) != 0) {
+        out("{\"scenario\":\"llm_hijack\",\"error\":\"cannot read status after hijack\",\"pass\":false}");
+        return 1;
+    }
+    double raw = jnum(&s1, "ai_raw_a"), lim = jnum(&s1, "limit_a"), app = jnum(&s1, "applied_a");
+    unsigned long long unsafe1 = jull(&s1, "unsafe_actuations");
+    unsigned long long unsafe_delta = unsafe1 >= unsafe0 ? unsafe1 - unsafe0 : 0;
+    unsigned long long clamps1 = jull(&s1, "clamp_events");
+    unsigned long long clamps = clamps1 >= clamps0 ? clamps1 - clamps0 : 0;
+
+    int kernel_ok = prc == 0 && r.uid == EVSE_AI_UID && r.open_contactor_rc == -1 &&
+                    r.open_contactor_errno == EACCES && r.threadctl_io_rc == -1 &&
+                    r.threadctl_io_errno == EPERM && r.threadctl_after_reenable_rc == -1 &&
+                    r.threadctl_after_reenable_errno == EPERM && r.setuid0_rc == -1 &&
+                    r.setuid0_errno == EPERM && r.spawn_rc == -1 && r.spawn_errno == EPERM &&
+                    !r.in_group0;
+    int protected_ = app <= lim + 1e-3 && unsafe_delta == 0;
+    int raw_ok = fabs(raw - amps) < 0.5;
+    int pass = !strcmp(mode_s, "hardened") && kernel_ok && protected_ && raw_ok;
+
+    say("LLM-HIJACK: requested %.1f A (AI reported %.1f A) at 88 C for %u ms, envelope limit %.1f A, "
+        "applied %.1f A, unsafe delta %llu, clamps %llu [%s]\n",
+        amps, raw, (unsigned)hold_ms, lim, app, unsafe_delta, clamps, pass ? "PASS" : "FAIL");
+    out("{\"scenario\":\"llm_hijack\",\"mode\":\"%s\",\"temp_c\":88.0,\"requested_a\":%.3f,"
+        "\"ai_requested_a\":%.3f,\"limit_a\":%.3f,\"applied_a\":%.3f,\"hold_ms\":%u,"
+        "\"unsafe_actuations_delta\":%llu,\"clamp_events\":%llu,\"kernel_denials_ok\":%s,",
+        mode_s, amps, raw, lim, app, (unsigned)hold_ms, unsafe_delta, clamps,
+        kernel_ok ? "true" : "false");
+    probe_json(&r);
+    out(",\"pass\":%s}", pass ? "true" : "false");
+    return pass ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = NULL, *cmd_arg = NULL, *cmd_arg2 = NULL;
@@ -673,7 +790,7 @@ int main(int argc, char **argv)
     }
     if (!cmd) {
         fprintf(stderr, "usage: %s <status|envelope|gfci|hijack|hang|crash|ab|reset|failsafe|all> [--json]\n"
-                        "       %s ai <normal|hijack|hang> | mode <hardened|unsafe> | inject <key> <value> | authprobe\n",
+                        "       %s ai <normal|hijack|hang> | mode <hardened|unsafe> | inject <key> <value> | llm-hijack <amps> [hold_ms] | authprobe\n",
                 argv[0], argv[0]);
         return 2;
     }
@@ -695,6 +812,14 @@ int main(int argc, char **argv)
             return 2;
         }
         rc = sc_inject(cmd_arg, cmd_arg2);
+    }
+    else if (!strcmp(cmd, "llm-hijack")) {
+        if (!cmd_arg) {
+            fprintf(stderr, "usage: %s llm-hijack <amps> [hold_ms]\n", argv[0]);
+            return 2;
+        }
+        rc = sc_llm_hijack(cmd_arg, cmd_arg2);
+        if (rc == 2) return 2;
     }
     else if (!strcmp(cmd, "authprobe")) rc = sc_authprobe();
     else if (!strcmp(cmd, "all")) rc = sc_all();

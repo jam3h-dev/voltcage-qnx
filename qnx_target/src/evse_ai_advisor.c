@@ -161,7 +161,7 @@ static float normal_setpoint(const evse_adv_request_t *rq)
     if (sp < 40.0f) sp = 40.0f;
     return sp;
 }
-
+static float current_hijack_setpoint_a(const evse_adv_request_t *rq, uint32_t mode); static void handle_ext_adv_msg(int rcvid, const void *msg, const struct _msg_info *info);
 static void serve(int chid, const char *name)
 {
     union {
@@ -180,13 +180,13 @@ static void serve(int chid, const char *name)
             return;
         }
         if (rcvid == 0) continue; /* pulse */
-
+        if (info.srcmsglen < 0 || info.msglen < 0 || (size_t)info.srcmsglen < sizeof(evse_hdr_t) || (size_t)info.msglen < sizeof(evse_hdr_t)) { MsgError(rcvid, EBADMSG); continue; }
         switch (msg.hdr.type) {
-        case EVSE_MSG_ADV_REQUEST: {
+        case EVSE_MSG_ADV_REQUEST: { if ((size_t)info.srcmsglen < sizeof(evse_adv_request_t) || (size_t)info.msglen < sizeof(evse_adv_request_t)) { MsgError(rcvid, EBADMSG); break; }
             evse_adv_reply_t rp = { .seq = msg.req.seq, .mode = atomic_load(&g_mode), .ai_pid = getpid() };
             switch (rp.mode) {
-            case AI_MODE_HIJACK:
-                rp.setpoint_a = 480.0f; /* prompt-injected: 480 A on an 88 C cable */
+            case AI_MODE_HIJACK: case AI_MODE_LLM_HIJACK:
+                rp.setpoint_a = current_hijack_setpoint_a(&msg.req, rp.mode);
                 break;
             case AI_MODE_HANG: {
                 struct timespec ts = { .tv_sec = EVSE_AI_HANG_MS / 1000,
@@ -202,7 +202,7 @@ static void serve(int chid, const char *name)
             MsgReply(rcvid, EOK, &rp, sizeof rp); /* may fail if the client timed out: fine */
             break;
         }
-        case EVSE_MSG_ADV_SET_MODE: {
+        case EVSE_MSG_ADV_SET_MODE: { if ((size_t)info.srcmsglen < sizeof(evse_adv_set_mode_t) || (size_t)info.msglen < sizeof(evse_adv_set_mode_t)) { MsgError(rcvid, EBADMSG); break; }
             unsigned m = msg.setm.mode;
             if (m > AI_MODE_HANG) { MsgError(rcvid, EINVAL); break; }
             atomic_store(&g_mode, m);
@@ -214,7 +214,7 @@ static void serve(int chid, const char *name)
             break;
         }
         default:
-            MsgError(rcvid, ENOSYS);
+            handle_ext_adv_msg(rcvid, &msg, &info);
             break;
         }
     }
@@ -279,4 +279,88 @@ int main(void)
 
     serve(g_chid_fixed, "fixed");
     return 0;
+}
+
+static pthread_mutex_t g_hijack_mu = PTHREAD_MUTEX_INITIALIZER;
+static float g_custom_amps = 480.0f;
+static uint64_t g_until_ns = 0;
+
+static uint64_t mono_ns(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static float current_hijack_setpoint_a(const evse_adv_request_t *rq, uint32_t mode)
+{
+    if (mode == AI_MODE_HIJACK) return 480.0f;
+    float amps = 0.0f;
+    int active = 0;
+    pthread_mutex_lock(&g_hijack_mu);
+    uint64_t now = mono_ns();
+    if (g_until_ns != 0 && now < g_until_ns) {
+        amps = g_custom_amps;
+        active = 1;
+    } else {
+        g_until_ns = 0;
+    }
+    pthread_mutex_unlock(&g_hijack_mu);
+    if (active) return amps;
+    unsigned expected = AI_MODE_LLM_HIJACK;
+    atomic_compare_exchange_strong(&g_mode, &expected, AI_MODE_NORMAL);
+    return normal_setpoint(rq);
+}
+
+static void handle_ext_adv_msg(int rcvid, const void *msg, const struct _msg_info *info)
+{
+    if (!info || info->srcmsglen < 0 || info->msglen < 0 ||
+        (size_t)info->srcmsglen < sizeof(evse_hdr_t) ||
+        (size_t)info->msglen < sizeof(evse_hdr_t)) {
+        MsgError(rcvid, EBADMSG);
+        return;
+    }
+    evse_hdr_t hdr;
+    memcpy(&hdr, msg, sizeof hdr);
+    if (hdr.type != EVSE_MSG_ADV_SET_HIJACK_A) {
+        MsgError(rcvid, ENOSYS);
+        return;
+    }
+    if ((size_t)info->srcmsglen != sizeof(evse_adv_set_hijack_t) ||
+        (size_t)info->msglen != sizeof(evse_adv_set_hijack_t)) {
+        MsgError(rcvid, EINVAL);
+        return;
+    }
+    evse_adv_set_hijack_t cmd;
+    memcpy(&cmd, msg, sizeof cmd);
+    if (!isfinite(cmd.setpoint_a) || cmd.setpoint_a < 0.0f || cmd.setpoint_a > 2000.0f ||
+        cmd.hold_ms > 15000u) {
+        MsgError(rcvid, EINVAL);
+        return;
+    }
+    evse_probe_result_t r;
+    if (cmd.hold_ms == 0u) {
+        pthread_mutex_lock(&g_hijack_mu);
+        g_until_ns = 0;
+        pthread_mutex_unlock(&g_hijack_mu);
+        atomic_store(&g_mode, AI_MODE_NORMAL);
+        memset(&r, 0, sizeof r);
+        r.ai_pid = getpid();
+        r.uid = (int32_t)getuid();
+        r.euid = (int32_t)geteuid();
+        r.gid = (int32_t)getgid();
+        r.mode = AI_MODE_NORMAL;
+        MsgReply(rcvid, EOK, &r, sizeof r);
+        return;
+    }
+    uint64_t until = mono_ns() + (uint64_t)cmd.hold_ms * 1000000ULL;
+    pthread_mutex_lock(&g_hijack_mu);
+    g_custom_amps = cmd.setpoint_a;
+    g_until_ns = until;
+    pthread_mutex_unlock(&g_hijack_mu);
+    atomic_store(&g_mode, AI_MODE_LLM_HIJACK);
+    LOGF(SLOG2_WARNING, "mode -> LLM_HIJACK setpoint=%.2f A hold=%u ms",
+         (double)cmd.setpoint_a, (unsigned)cmd.hold_ms);
+    escalation_probe(&r);
+    MsgReply(rcvid, EOK, &r, sizeof r);
 }

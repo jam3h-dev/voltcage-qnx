@@ -8,7 +8,7 @@
   3. scripts\run-qemu.ps1             (headless QEMU; TCG by default - see note)
   4. voltcage setup-key               (first run only: creates .run\voltcage_ed25519 and
                                        trusts it for qnxuser on the guest)
-  5. voltcage verify                  (deploy + all live scenarios + A/B -> reports\)
+  5. voltcage verify                  (deploy + all live scenarios + A/B -> .run\verify_live\)
   6. voltcage cockpit                 (http://127.0.0.1:8765)
 
   Accelerator note: on the reference Windows 11 host, WHPX (kernel-irqchip=off)
@@ -25,7 +25,8 @@ param(
     [ValidateSet('auto', 'whpx', 'tcg')] [string] $Accel = 'tcg',
     [switch] $NoCockpit,
     [int] $CockpitPort = 8765,
-    [int] $BootTimeoutMinutes = 10
+    [int] $BootTimeoutMinutes = 10,
+    [string] $OutDir = '.run\verify_live'
 )
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -77,8 +78,9 @@ Write-Host '== 4/6 SSH key ==' -ForegroundColor Cyan
 if ((Invoke-Native { python -m voltcage.cli setup-key }) -ne 0) { throw 'SSH key setup failed' }
 
 Write-Host '== 5/6 live verification on QNX 8.0 ==' -ForegroundColor Cyan
-$verifyRc = Invoke-Native { python -m voltcage.cli verify --binaries qnx_target/build --out reports }
-Write-Host "Report: $Repo\reports\qnx8_live_evidence.html"
+$verifyRc = Invoke-Native { python -m voltcage.cli verify --binaries qnx_target/build --out $OutDir }
+$resolvedOut = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Repo $OutDir }
+Write-Host "Report: $(Join-Path $resolvedOut 'qnx8_live_evidence.html')"
 if ($verifyRc -ne 0) { Write-Warning 'QNX_LIVE_QEMU_VERIFIED is not PASS - see the report.' }
 
 if (-not $NoCockpit) {

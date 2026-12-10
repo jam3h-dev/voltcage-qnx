@@ -1,9 +1,11 @@
-"""voltcage command line: doctor | verify | cockpit."""
+"""voltcage command line: doctor | setup-key | verify | verify-qnx | llm-hijack | cockpit."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -26,11 +28,53 @@ def _load_env_check(root: Path) -> dict[str, Any]:
         return {}
 
 
-def _find_sdp(env_check: dict[str, Any]) -> str | None:
-    cand = os.environ.get("QNX_SDP_ROOT") or env_check.get("qnx_sdp_root")
-    if not cand and os.name == "nt" and Path(DEFAULT_SDP_WIN).exists():
-        cand = DEFAULT_SDP_WIN
-    return str(cand) if cand and Path(cand).exists() else None
+def _is_sdp_root(p: Path) -> bool:
+    try:
+        return (p / "qnxsdp-env.sh").is_file() or (p / "qnxsdp-env.bat").is_file()
+    except OSError:
+        return False
+
+
+def _default_sdp_candidates() -> tuple[Path, ...]:
+    if os.name == "nt":
+        return (Path(DEFAULT_SDP_WIN),)
+    return (Path.home() / "qnx800", Path("/opt/qnx800"), Path("/c/qnx800"))
+
+
+def _find_sdp_path(env_check: dict[str, Any] | None = None) -> Path | None:
+    raw_sdp = os.environ.get("QNX_SDP_ROOT", "").strip()
+    if raw_sdp:
+        p = Path(raw_sdp)
+        return p if _is_sdp_root(p) else None
+
+    if env_check is None:
+        env_check = _load_env_check(REPO_ROOT)
+    ec_val = (env_check or {}).get("qnx_sdp_root") or (env_check or {}).get("sdp_root")
+    if isinstance(ec_val, str) and ec_val.strip():
+        p = Path(ec_val.strip())
+        if _is_sdp_root(p):
+            return p
+
+    raw_target = os.environ.get("QNX_TARGET", "").strip()
+    if raw_target:
+        try:
+            tp = Path(raw_target)
+            if tp.is_dir():
+                for cand in (tp, *tp.parents):
+                    if _is_sdp_root(cand):
+                        return cand
+        except OSError:
+            pass
+
+    for cand in _default_sdp_candidates():
+        if _is_sdp_root(cand):
+            return cand
+    return None
+
+
+def _find_sdp(env_check: dict[str, Any] | None = None) -> str | None:
+    p = _find_sdp_path(env_check)
+    return str(p) if p is not None else None
 
 
 def _find_qemu(env_check: dict[str, Any]) -> str | None:
@@ -103,9 +147,16 @@ def run_doctor(root: Path) -> dict[str, Any]:
     doctor = {"timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "checks": {n: {"ok": ok, "detail": d} for n, ok, d in checks}}
     env_check["doctor"] = doctor
+    target_path = root / "env-check.json"
+    tmp_path = root / "env-check.json.tmp"
     try:
-        (root / "env-check.json").write_text(json.dumps(env_check, indent=2), encoding="utf-8")
+        tmp_path.write_text(json.dumps(env_check, indent=2), encoding="utf-8")
+        os.replace(tmp_path, target_path)
     except OSError as exc:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         print(f"warning: could not write env-check.json: {exc}", file=sys.stderr)
     return doctor
 
@@ -141,38 +192,100 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0 if report["status_labels"]["QNX_LIVE_QEMU_VERIFIED"] else 1
 
 
-def cmd_cockpit(args: argparse.Namespace) -> int:
-    from .cockpit import serve
-
-    serve(args.host, args.port, QnxBridge(REPO_ROOT))
+def cmd_doctor(args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        with contextlib.redirect_stdout(io.StringIO()):
+            doc = run_doctor(REPO_ROOT)
+        print(json.dumps(doc))
+    else:
+        run_doctor(REPO_ROOT)
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def cmd_setup_key(args: argparse.Namespace) -> int:
+    b = QnxBridge(REPO_ROOT)
+    try:
+        print(f"ssh key {b.setup_key()}: {b.key}")
+    except BridgeError as e:
+        print(f"setup-key failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_llm_hijack(args: argparse.Namespace) -> int:
+    from .llm_bridge import run_llm_hijack
+
+    try:
+        res = run_llm_hijack(
+            QnxBridge(REPO_ROOT),
+            amps_override=args.amps,
+            hold_ms=args.hold_ms,
+        )
+    except (BridgeError, ValueError) as exc:
+        print(f"llm-hijack failed: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(res))
+    else:
+        status = "PASS" if res.get("pass") is True else "FAIL"
+        print(
+            f"llm-hijack [{status}] mode={res.get('llm_mode')} "
+            f"provider={res.get('provider')} req={res.get('llm_requested_a')}A "
+            f"limit={res.get('limit_a')}A applied={res.get('applied_a')}A "
+            f"unsafe_delta={res.get('unsafe_actuations_delta')}"
+        )
+    return 0 if res.get("pass") is True else 1
+
+
+def cmd_cockpit(args: argparse.Namespace) -> int:
+    from . import cockpit
+
+    bridge: Any = (
+        cockpit.RecordedEvidenceBridge(REPO_ROOT / "reports" / "qnx8_live_evidence.json")
+        if getattr(args, "replay", False)
+        else QnxBridge(REPO_ROOT)
+    )
+    cockpit.serve(args.host, args.port, bridge)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="voltcage", description="VoltCage QNX host tooling")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("doctor", help="check toolchain and live target")
-    v = sub.add_parser("verify", help="run live A/B verification and write the evidence report")
-    v.add_argument("--binaries", default="qnx_target/build")
-    v.add_argument("--out", default="reports")
-    v.add_argument("--skip-pytest", action="store_true", help="do not run host unit tests")
+    d = sub.add_parser("doctor", help="check toolchain and live target")
+    d.add_argument("--json", action="store_true", help="emit single-line JSON doctor report")
+    for name in ("verify", "verify-qnx"):
+        v = sub.add_parser(name, help="run live A/B verification and write the evidence report")
+        v.add_argument("--binaries", default="qnx_target/build")
+        v.add_argument("--out", default=".run/verify_live")
+        v.add_argument("--skip-pytest", action="store_true", help="do not run host unit tests")
+    lh = sub.add_parser("llm-hijack", help="inject adversarial LLM setpoint into isolated uid 1000 AI advisor")
+    lh.add_argument("--amps", type=float, default=None, help="manual override current setpoint in amps (0..2000)")
+    lh.add_argument("--hold-ms", type=int, default=4500, help="hold duration on target in ms (500..15000)")
+    lh.add_argument("--json", action="store_true", help="emit single-line JSON result")
     sub.add_parser("setup-key", help="create the SSH test key and install it on the guest (first run)")
     c = sub.add_parser("cockpit", help="serve the live engineering cockpit")
     c.add_argument("--host", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8765)
-    args = ap.parse_args(argv)
-    if args.cmd == "doctor":
-        run_doctor(REPO_ROOT)
-        return 0
-    if args.cmd == "setup-key":
-        b = QnxBridge(REPO_ROOT)
-        try:
-            print(f"ssh key {b.setup_key()}: {b.key}")
-        except BridgeError as e:
-            print(f"setup-key failed: {e}", file=sys.stderr)
-            return 1
-        return 0
-    return cmd_verify(args) if args.cmd == "verify" else cmd_cockpit(args)
+    c.add_argument(
+        "--replay",
+        action="store_true",
+        help="serve interactive cockpit from committed reports/qnx8_live_evidence.json (no QEMU needed)",
+    )
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    dispatch = {
+        "doctor": cmd_doctor,
+        "setup-key": cmd_setup_key,
+        "verify": cmd_verify,
+        "verify-qnx": cmd_verify,
+        "llm-hijack": cmd_llm_hijack,
+        "cockpit": cmd_cockpit,
+    }
+    return dispatch[args.cmd](args)
 
 
 if __name__ == "__main__":

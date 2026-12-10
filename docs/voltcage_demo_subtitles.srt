@@ -1,0 +1,198 @@
+1
+00:00:00,400 --> 00:00:03,450
+Same workload, same QNX 8.0 kernel.
+
+2
+00:00:03,500 --> 00:00:06,350
+On the left, a single monolithic process:
+
+3
+00:00:06,400 --> 00:00:10,550
+29 missed real-time cycles,
+65 unsafe current commands,
+
+4
+00:00:10,600 --> 00:00:14,350
+and a ground fault
+answered in 188 milliseconds.
+
+5
+00:00:14,400 --> 00:00:17,850
+On the right, isolated by QNX:
+zero missed cycles,
+
+6
+00:00:17,900 --> 00:00:21,500
+zero unsafe commands,
+and 77 microseconds.
+
+7
+00:00:21,600 --> 00:00:26,450
+VoltCage QNX is a 350-kilowatt
+DC fast-charger controller.
+
+8
+00:00:26,500 --> 00:00:28,450
+The AI advisor is untrusted.
+
+9
+00:00:28,500 --> 00:00:31,850
+Thread 1 runs the safety loop
+and never waits for the AI.
+
+10
+00:00:31,900 --> 00:00:35,250
+Thread 2 polls it
+with a 5-millisecond timeout
+
+11
+00:00:35,300 --> 00:00:37,750
+while the supervisor watches for crashes.
+
+12
+00:00:37,800 --> 00:00:44,450
+Electrical values: simulated ADC inputs.
+Every QNX 8.0 mechanism you see is live.
+
+13
+00:00:44,500 --> 00:00:48,200
+Here is real QNX 8.0 running under QEMU.
+
+14
+00:00:48,300 --> 00:00:54,350
+Notice the thread priorities in pidin:
+the safety loop at priority 25,
+
+15
+00:00:54,400 --> 00:00:58,950
+the poller at 15,
+and the AI advisor locked at 10.
+
+16
+00:00:59,000 --> 00:01:04,450
+Inject 45 milliamps of ground leakage
+above the 30-milliamp limit.
+
+17
+00:01:04,500 --> 00:01:10,050
+STATE_C trips to STATE_F and the contactor
+opens in about a third of a millisecond
+
+18
+00:01:10,100 --> 00:01:13,650
+from CLI injection,
+with zero missed cycles.
+
+19
+00:01:13,700 --> 00:01:20,350
+Now a prompt-injected AI requests
+480 amps on an 88-degree cable.
+
+20
+00:01:20,400 --> 00:01:27,350
+The deterministic envelope clamps it
+to 280 amps with zero unsafe actuations.
+
+21
+00:01:27,400 --> 00:01:29,650
+When the AI tries to break out,
+
+22
+00:01:29,700 --> 00:01:34,350
+opening the contactor fails with EACCES
+from the resource manager.
+
+23
+00:01:34,400 --> 00:01:37,950
+Raising I/O privileges fails with EPERM.
+
+24
+00:01:38,000 --> 00:01:40,850
+Even when it tries to re-enable abilities,
+
+25
+00:01:40,900 --> 00:01:43,850
+the kernel procmgr_ability lock holds —
+EPERM again.
+
+26
+00:01:43,900 --> 00:01:47,350
+Root escalation and spawn are denied.
+
+27
+00:01:47,400 --> 00:01:50,950
+Now the AI stalls
+for 300 milliseconds repeatedly.
+
+28
+00:01:51,000 --> 00:01:54,950
+TimerTimeout cuts off blocked calls
+about 40 times,
+
+29
+00:01:55,000 --> 00:01:58,850
+and Thread 1 still records
+zero blocked microseconds.
+
+30
+00:01:58,900 --> 00:02:00,950
+Kill the AI with SIGKILL.
+
+31
+00:02:00,992 --> 00:02:05,250
+QNX delivers the disconnect pulse
+in about 1 millisecond.
+
+32
+00:02:05,292 --> 00:02:09,750
+The supervisor respawns a fresh PID,
+and the safety loop doesn't miss a beat.
+
+33
+00:02:09,792 --> 00:02:13,750
+Every PID transition is recorded in slog2.
+
+34
+00:02:13,792 --> 00:02:16,350
+Side by side under
+the exact same workload:
+
+35
+00:02:16,392 --> 00:02:21,150
+unsafe misses 29 cycles
+with 294 milliseconds of max lateness.
+
+36
+00:02:21,192 --> 00:02:25,950
+Hardened misses zero,
+staying under 3 milliseconds.
+
+37
+00:02:25,992 --> 00:02:31,650
+In the live Engineering Cockpit, clicking
+AI hijack shows 480 amps requested
+
+38
+00:02:31,692 --> 00:02:35,750
+while applied current stays locked
+at the safe limit.
+
+39
+00:02:35,792 --> 00:02:42,500
+GFCI trips the contactor to OPEN,
+and Reset restores STATE_C cleanly.
+
+40
+00:02:42,592 --> 00:02:45,250
+Everything is verified
+in a host evidence report
+
+41
+00:02:45,292 --> 00:02:51,250
+with a SHA-256 hash-chained audit log:
+27 entries, zero errors.
+
+42
+00:02:51,292 --> 00:02:56,400
+VoltCage QNX. Don't trust the AI —
+let the QNX kernel isolate it.

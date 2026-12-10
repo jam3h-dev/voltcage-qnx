@@ -487,7 +487,7 @@ static void handle_contactor_cmd(const char *cmd)
 {
     if (!strncmp(cmd, "OPEN", 4)) {
         contactor_open(TRIP_NONE, 0, "operator command");
-        set_state(STATE_B, "operator open");
+        set_state(STATE_E, "operator open");
     } else if (!strncmp(cmd, "CLOSE", 5)) {
         if (g_timer_dead) {
             audit("DENY", "CLOSE refused: tick timer dead");

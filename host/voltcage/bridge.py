@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shlex
@@ -16,6 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REMOTE_DIR = "/data/home/qnxuser/voltcage"
 DAEMONS = ("evse_supervisor", "evse_safety_rm", "evse_ai_advisor")
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]+$")
+_DECIMAL_AMP_RE = re.compile(r"\A[0-9]{1,4}(?:\.[0-9]{1,2})?\Z")
+_HOLD_MS_RE = re.compile(r"\A[0-9]{3,5}\Z")
 _REMOTE_DIR = re.compile(r"^/[A-Za-z0-9_./-]+$")
 _q = shlex.quote
 
@@ -68,6 +71,7 @@ class QnxBridge:
                               "of [A-Za-z0-9_./-]")
         self.user = "qnxuser"
         self.key = Path(env.get("VOLTCAGE_SSH_KEY", str(root / ".run" / "voltcage_ed25519")))
+        self._runner = runner
         self.runner = runner or _default_runner
         self.http_get = http_get or self._urllib_get
 
@@ -172,21 +176,53 @@ class QnxBridge:
 
     # ---- CLI --------------------------------------------------------------
     def run_cli(self, args: Sequence[str], timeout: float = 120, sudo: bool = True) -> dict[str, Any]:
-        for a in args:
-            if not isinstance(a, str) or not _TOKEN.fullmatch(a):
-                raise BridgeError(f"bad CLI argument {a!r}: must match [A-Za-z0-9_-]+")
-        quoted = " ".join(_q(a) for a in args)
+        argv_list = list(args)
+        if not argv_list:
+            raise BridgeError("empty CLI argument list")
+        cmd_name = argv_list[0]
+        if not isinstance(cmd_name, str) or "\n" in cmd_name or not _TOKEN.fullmatch(cmd_name):
+            raise BridgeError(f"bad CLI argument {cmd_name!r}: must match [A-Za-z0-9_-]+")
+        if cmd_name == "llm-hijack":
+            rest = argv_list[1:]
+            if not (1 <= len(rest) <= 2):
+                raise BridgeError(
+                    f"llm-hijack requires 1 or 2 arguments (<amps> [hold_ms]), got {len(rest)}"
+                )
+            amps_arg = rest[0]
+            if not isinstance(amps_arg, str) or "\n" in amps_arg or not _DECIMAL_AMP_RE.fullmatch(amps_arg):
+                raise BridgeError(f"bad llm-hijack amps argument {amps_arg!r}")
+            amps_val = float(amps_arg)
+            if not math.isfinite(amps_val) or not (0.0 <= amps_val <= 2000.0):
+                raise BridgeError(f"llm-hijack amps out of range [0, 2000]: {amps_arg!r}")
+            if len(rest) == 2:
+                hold_arg = rest[1]
+                if not isinstance(hold_arg, str) or "\n" in hold_arg or not _HOLD_MS_RE.fullmatch(hold_arg):
+                    raise BridgeError(f"bad llm-hijack hold_ms argument {hold_arg!r}")
+                hold_val = int(hold_arg)
+                if not (500 <= hold_val <= 15000):
+                    raise BridgeError(f"llm-hijack hold_ms out of range [500, 15000]: {hold_arg!r}")
+        else:
+            for a in argv_list[1:]:
+                if not isinstance(a, str) or "\n" in a or not _TOKEN.fullmatch(a):
+                    raise BridgeError(f"bad CLI argument {a!r}: must match [A-Za-z0-9_-]+")
+        quoted = " ".join(_q(a) for a in argv_list)
         cmd = f"{_q(self.remote_dir + '/evse_fault_cli')} {quoted} --json"
         r = self.ssh(("sudo " if sudo else "") + cmd, timeout=timeout)
-        if r.returncode != 0:
+        if r.returncode not in (0, 1):
             raise BridgeError(f"evse_fault_cli {quoted} rc={r.returncode}: {r.stderr or r.stdout}")
         for line in reversed((r.stdout or "").splitlines()):
             line = line.strip()
             if line.startswith("{"):
                 try:
-                    return json.loads(line)
+                    parsed = json.loads(line)
                 except json.JSONDecodeError as exc:
-                    raise BridgeError(f"bad JSON from CLI: {exc}: {line[:200]}") from exc
+                    if r.returncode == 0:
+                        raise BridgeError(f"bad JSON from CLI: {exc}: {line[:200]}") from exc
+                    continue
+                if isinstance(parsed, dict) and (r.returncode == 0 or "pass" in parsed):
+                    return parsed
+        if r.returncode != 0:
+            raise BridgeError(f"evse_fault_cli {quoted} rc={r.returncode}: {r.stderr or r.stdout}")
         raise BridgeError(f"no JSON in CLI output: {(r.stdout or '')[:300]}")
 
     def telemetry(self) -> dict[str, Any]:

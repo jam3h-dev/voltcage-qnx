@@ -10,7 +10,7 @@ QCC      ?= qcc
 VARIANT  := gcc_nto$(ARCH)
 CFLAGS   ?= -O2
 CFLAGS   += -V$(VARIANT) -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Iinclude -D_QNX_SOURCE
-BUILD    ?= build
+BUILD    ?= $(if $(filter x86_64,$(ARCH)),build,build-$(ARCH))
 
 BINS := evse_safety_rm evse_ai_advisor evse_supervisor evse_fault_cli
 HDRS := include/evse_protocol.h include/sha256.h
